@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/ullanar/rufa/compare/v0.8.0...v0.9.0) (2026-12-17)
+
+
+### Features
+
+* **app:** item window, compact context menu and use from cargo ([87a02d6](https://github.com/ullanar/rufa/commit/87a02d658ace03e822ee2940f268aa629b809f9c))
+
 ## [0.8.0](https://github.com/ullanar/rufa/compare/v0.7.0...v0.8.0) (2026-11-09)
 
 
