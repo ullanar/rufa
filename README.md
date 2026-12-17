@@ -40,6 +40,9 @@ cargo run --release -- my-fit.eft
 - Ctrl+V pastes an EFT or DNA fit, Ctrl+C copies the open fit as EFT.
 - Ctrl+S saves, Ctrl+Z and Ctrl+Y undo and redo, Ctrl+W closes the tab.
 - Left click on a module state cycles it, right click overloads, middle click offlines.
+- Right click on a row opens its menu: state, charge, variations, stats, removal.
+- Show Stats opens the item window with the attributes, the variations table and the mutation controls; Escape closes it.
+- An implant or a booster in the cargo hold is used from its menu, or by dragging the row onto the Implants or Boosters section. Ctrl while dropping keeps the cargo stack.
 
 Fits are esf/1 text files under `$XDG_CONFIG_HOME/rufa/fits`. Game data lives in `$XDG_DATA_HOME/rufa`.
 

@@ -68,6 +68,7 @@ pub struct AttrLabel {
     pub name: String,
     pub display_name: String,
     pub unit: String,
+    pub unit_id: i32,
     pub published: bool,
     pub high_is_good: bool,
 }
@@ -237,6 +238,7 @@ impl Catalog {
                     name: a.name().to_string(),
                     display_name: a.display_name().unwrap_or("").to_string(),
                     unit: units.get(&a.unit_id()).cloned().unwrap_or_default(),
+                    unit_id: a.unit_id(),
                     published: a.published(),
                     high_is_good: a.high_is_good(),
                 },

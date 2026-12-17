@@ -15,6 +15,8 @@ pub enum EditError {
     NotACharge(i32),
     NoSuchItem(usize),
     DoesNotFit(crate::Rule),
+    NotInCargo(usize),
+    NotWorn(i32),
 }
 
 impl std::fmt::Display for EditError {
@@ -26,6 +28,8 @@ impl std::fmt::Display for EditError {
             EditError::NotACharge(id) => write!(f, "type {id} is not a charge"),
             EditError::NoSuchItem(i) => write!(f, "no item {i}"),
             EditError::DoesNotFit(rule) => write!(f, "does not fit: {}", rule_text(rule)),
+            EditError::NotInCargo(i) => write!(f, "item {i} is not in the cargo hold"),
+            EditError::NotWorn(id) => write!(f, "type {id} is neither an implant nor a booster"),
         }
     }
 }
@@ -139,6 +143,39 @@ pub fn move_to_cargo(fit: &mut Fit, index: usize) -> Result<(), EditError> {
     fit.items.remove(index);
     let at = add_to_cargo(fit, type_id);
     fit.items[at].quantity = fit.items[at].quantity.max(1) + quantity - 1;
+    Ok(())
+}
+
+/// Plug in an implant or take a booster that rides in the hold. With `keep`
+/// the hold stays as it was, otherwise one unit leaves it.
+pub fn wear_from_cargo(
+    fit: &mut Fit,
+    info: &impl Info,
+    ids: &AttrIds,
+    index: usize,
+    keep: bool,
+) -> Result<(), EditError> {
+    let item = fit.items.get(index).ok_or(EditError::NoSuchItem(index))?;
+    if item.slot != Slot::Cargo {
+        return Err(EditError::NotInCargo(index));
+    }
+    let type_id = item.type_id;
+    let place = placement(info, ids, type_id).ok_or(EditError::UnknownType(type_id))?;
+    let slot = match place {
+        Placement::Implant(slot) => Slot::Implant(slot),
+        Placement::Booster(slot) => Slot::Booster(slot),
+        _ => return Err(EditError::NotWorn(type_id)),
+    };
+    if !keep {
+        if item.quantity > 1 {
+            fit.items[index].quantity -= 1;
+        } else {
+            fit.items.remove(index);
+        }
+    }
+    fit.items.retain(|it| it.slot != slot);
+    fit.items
+        .push(new_item(type_id, slot, initial_state(place)));
     Ok(())
 }
 

@@ -41,6 +41,8 @@ fn zoom_step(current: f32, direction: i32) -> f32 {
         .unwrap_or(3);
     ZOOM[(at + direction).clamp(0, ZOOM.len() as i32 - 1) as usize]
 }
+/// Pixels a pressed row travels before it counts as picked up.
+const DRAG_START: f32 = 4.0;
 const MIN_BROWSER: f32 = 160.0;
 const MIN_FIT: f32 = 300.0;
 const MIN_STATS: f32 = 200.0;
@@ -307,7 +309,32 @@ pub enum Message {
     EsiResult(Result<rufa_data::esi::Pilot, String>),
     SaveImplantSet,
     DeleteImplantSet(usize),
+    ItemStats(Option<usize>),
+    ItemVariations(usize),
+    ItemTab(ItemTab),
+    PickUp(usize),
+    WearFromCargo(usize, bool),
+    MenuMeta(&'static str),
+    OverHead(bool),
+    DragEnd,
     Nothing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ItemTab {
+    #[default]
+    Attributes,
+    Variations,
+    Mutation,
+}
+
+/// A cargo row held with the left button. It is `moving` once the cursor has
+/// left the spot of the press.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drag {
+    pub item: usize,
+    pub from: iced::Point,
+    pub moving: bool,
 }
 
 /// Two sums, because a lost ship takes one of them and leaves the other.
@@ -359,6 +386,11 @@ pub struct App {
     pub modifiers: Modifiers,
     pub cursor: iced::Point,
     pub menu: Option<(usize, iced::Point)>,
+    pub menu_meta: Option<&'static str>,
+    pub item_stats: Option<usize>,
+    pub item_tab: ItemTab,
+    pub drag: Option<Drag>,
+    pub over_head: bool,
     pub hovered_item: Option<usize>,
     pub hovered_tab: Option<usize>,
     pub status: String,
@@ -456,6 +488,11 @@ impl App {
             modifiers: Modifiers::empty(),
             cursor: iced::Point::ORIGIN,
             menu: None,
+            menu_meta: None,
+            item_stats: None,
+            item_tab: ItemTab::default(),
+            drag: None,
+            over_head: false,
             hovered_item: None,
             hovered_tab: None,
             status: String::new(),
@@ -571,11 +608,22 @@ impl App {
     }
 
     fn open_args(&mut self) {
-        for arg in std::env::args_os().skip(1) {
+        let (flags, files): (Vec<_>, Vec<_>) = std::env::args_os()
+            .skip(1)
+            .partition(|arg| arg.to_string_lossy().starts_with("--"));
+        for file in files {
+            self.open_path(PathBuf::from(file));
+        }
+        for arg in flags {
             if arg == "--menu" {
                 self.selected.insert(0);
                 self.selected_item = Some(0);
                 self.menu = Some((0, iced::Point::new(120.0, 160.0)));
+            } else if arg == "--stats" {
+                self.item_stats = Some(0);
+            } else if arg == "--stats=variations" {
+                self.item_stats = Some(0);
+                self.item_tab = ItemTab::Variations;
             } else if arg == "--market" {
                 self.left = LeftTab::Market;
             } else if arg == "--fits" {
@@ -598,8 +646,6 @@ impl App {
                 if let Some(kind) = kind {
                     let _ = self.graph_update(GraphMsg::Kind(kind));
                 }
-            } else {
-                self.open_path(PathBuf::from(arg));
             }
         }
     }
@@ -782,8 +828,31 @@ impl App {
         self.active = 0;
         self.selected_item = None;
         self.selected.clear();
-        self.menu = None;
+        self.close_overlays();
         self.hovered_tab = None;
+    }
+
+    /// The variants the item window lists while its Variations tab is open.
+    fn compared_types(&self) -> Vec<i32> {
+        let (Some(i), ItemTab::Variations, Ok(game)) = (self.item_stats, self.item_tab, &self.game)
+        else {
+            return Vec::new();
+        };
+        let Some(item) = self
+            .docs
+            .get(self.active)
+            .and_then(|doc| doc.doc.fit.items.get(i))
+        else {
+            return Vec::new();
+        };
+        let Some(ty) = game.sde.get_type(item.type_id) else {
+            return Vec::new();
+        };
+        game.catalog
+            .variations(ty.market_group_id(), ty.group_id())
+            .iter()
+            .map(|v| v.id)
+            .collect()
     }
 
     fn stale_price_types(&self) -> Vec<i32> {
@@ -798,7 +867,7 @@ impl App {
                         .filter_map(|it| it.charge.as_ref().map(|c| c.type_id)),
                 )
         });
-        self.prices.stale(wanted)
+        self.prices.stale(wanted.chain(self.compared_types()))
     }
 
     pub fn icon(&self, kind: Kind, type_id: i32) -> Option<image::Handle> {
@@ -1115,6 +1184,54 @@ impl App {
                 self.edit_active(|fit, _| edit::move_to_cargo(fit, i));
                 self.selected_item = None;
                 self.menu = None;
+                self.item_stats = None;
+            }
+            Message::WearFromCargo(i, keep) => {
+                self.menu = None;
+                self.item_stats = None;
+                self.selected_item = None;
+                self.selected.clear();
+                if let Some((game, ids)) = self.ready() {
+                    self.edit_active(|fit, _| {
+                        edit::wear_from_cargo(fit, game.info(), &ids, i, keep)
+                    });
+                }
+            }
+            Message::ItemStats(i) => {
+                self.menu = None;
+                self.item_stats = i;
+                self.item_tab = ItemTab::default();
+            }
+            Message::ItemVariations(i) => {
+                self.item_stats = Some(i);
+                return self.update(Message::ItemTab(ItemTab::Variations));
+            }
+            Message::ItemTab(tab) => {
+                self.item_tab = tab;
+                return Task::batch([self.fetch_prices(), self.fetch_icons()]);
+            }
+            Message::MenuMeta(label) => self.menu_meta = Some(label),
+            Message::PickUp(i) => {
+                let task = self.update(Message::SelectItem(Some(i)));
+                if self.worn_from_cargo(i).is_some() {
+                    self.drag = Some(Drag {
+                        item: i,
+                        from: self.cursor,
+                        moving: false,
+                    });
+                }
+                return task;
+            }
+            Message::OverHead(over) => self.over_head = over,
+            Message::DragEnd => {
+                let over = std::mem::take(&mut self.over_head);
+                if let Some(drag) = self.drag.take()
+                    && drag.moving
+                    && over
+                {
+                    let keep = self.modifiers.control();
+                    return self.update(Message::WearFromCargo(drag.item, keep));
+                }
             }
             Message::ProjectItem(type_id) => {
                 let source = Projected::Module {
@@ -1365,6 +1482,7 @@ impl App {
                 if i < self.docs.len() {
                     self.active = i;
                     self.selected_item = None;
+                    self.close_overlays();
                 }
             }
             Message::CloseTab(i) => {
@@ -1374,6 +1492,7 @@ impl App {
                         self.active = self.docs.len().saturating_sub(1);
                     }
                     self.selected_item = None;
+                    self.close_overlays();
                 }
             }
             Message::RenameFit(name) => {
@@ -1433,10 +1552,12 @@ impl App {
             }
             Message::RemoveItem(i) => {
                 self.selected_item = None;
+                self.close_overlays();
                 self.edit_active(|fit, _| edit::remove(fit, i));
             }
             Message::SelectItem(i) => {
                 self.menu = None;
+                self.drop_drag();
                 match i {
                     None => {
                         self.selected_item = None;
@@ -1470,9 +1591,17 @@ impl App {
                     self.anchor = Some(i);
                 }
                 self.menu = Some((i, self.cursor));
+                self.menu_meta = None;
             }
             Message::CloseMenu => self.menu = None,
-            Message::CursorMoved(p) => self.cursor = p,
+            Message::CursorMoved(p) => {
+                self.cursor = p;
+                if let Some(drag) = &mut self.drag
+                    && (p.x - drag.from.x).hypot(p.y - drag.from.y) > DRAG_START
+                {
+                    drag.moving = true;
+                }
+            }
             Message::MenuCharge(charge) => {
                 let targets = self.menu_targets(true);
                 self.menu = None;
@@ -1511,6 +1640,7 @@ impl App {
                     return Task::none();
                 };
                 self.menu = None;
+                self.item_stats = None;
                 self.selected.clear();
                 self.selected_item = None;
                 self.edit_active(|fit, _| {
@@ -1586,6 +1716,7 @@ impl App {
             Message::MenuRemove => {
                 let mut targets = self.menu_targets(false);
                 self.menu = None;
+                self.item_stats = None;
                 targets.sort_unstable_by(|a, b| b.cmp(a));
                 self.selected.clear();
                 self.selected_item = None;
@@ -1682,6 +1813,7 @@ impl App {
                 }
             }
             Message::Undo => {
+                self.close_overlays();
                 if let Some((game, ids)) = self.ready()
                     && let Some(doc) = self.docs.get_mut(self.active)
                     && doc.doc.undo(game.info(), &ids)
@@ -1690,6 +1822,7 @@ impl App {
                 }
             }
             Message::Redo => {
+                self.close_overlays();
                 if let Some((game, ids)) = self.ready()
                     && let Some(doc) = self.docs.get_mut(self.active)
                     && doc.doc.redo(game.info(), &ids)
@@ -2306,6 +2439,29 @@ impl App {
         }
     }
 
+    fn drop_drag(&mut self) {
+        self.drag = None;
+        self.over_head = false;
+    }
+
+    fn close_overlays(&mut self) {
+        self.menu = None;
+        self.item_stats = None;
+        self.drop_drag();
+    }
+
+    /// The place in the head an item of the hold would take, if it has one.
+    pub fn worn_from_cargo(&self, i: usize) -> Option<rufa_sim::place::Placement> {
+        use rufa_sim::place::Placement;
+        let (game, ids) = self.ready()?;
+        let item = self.docs.get(self.active)?.doc.fit.items.get(i)?;
+        if item.slot != rufa_sim::Slot::Cargo {
+            return None;
+        }
+        rufa_sim::place::placement(game.info(), &ids, item.type_id)
+            .filter(|place| matches!(place, Placement::Implant(_) | Placement::Booster(_)))
+    }
+
     fn menu_targets(&self, modules_only: bool) -> Vec<usize> {
         let Some(doc) = self.docs.get(self.active) else {
             return Vec::new();
@@ -2399,6 +2555,10 @@ impl App {
                 return self.update(Message::RemoveItem(i));
             }
             if let Key::Named(keyboard::key::Named::Escape) = &key {
+                self.drop_drag();
+                if self.item_stats.take().is_some() {
+                    return Task::none();
+                }
                 self.selected_item = None;
                 self.selected.clear();
                 self.menu = None;
@@ -2429,16 +2589,19 @@ impl App {
             iced::window::Event::Moved(point) => Some(Message::WindowMoved(point)),
             _ => None,
         });
+        let mut all = vec![keys, sizes, moves];
         if self.downloading {
-            Subscription::batch([
-                keys,
-                sizes,
-                moves,
-                iced::window::frames().map(|_| Message::Tick),
-            ])
-        } else {
-            Subscription::batch([keys, sizes, moves])
+            all.push(iced::window::frames().map(|_| Message::Tick));
         }
+        if self.drag.is_some() {
+            all.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                )) => Some(Message::DragEnd),
+                _ => None,
+            }));
+        }
+        Subscription::batch(all)
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -2895,6 +3058,236 @@ mod tests {
         assert!(app.update_prompt, "the manual check always answers");
         assert!(app.app_update.is_none(), "nothing newer is on offer");
         let _ = app.view();
+    }
+
+    fn hold_with_a_pair_of_boosters() -> Option<(App, i32, usize)> {
+        let mut app = app()?;
+        let rifter = type_id(&app, "Rifter");
+        let booster = type_id(&app, "Standard Blue Pill Booster");
+        let _ = app.update(Message::NewFit(rifter));
+        let _ = app.update(Message::AddTo(AddTo::Cargo));
+        let _ = app.update(Message::AddItem(booster));
+        let _ = app.update(Message::AddItem(booster));
+        let at = app.docs[0]
+            .doc
+            .fit
+            .items
+            .iter()
+            .position(|it| it.type_id == booster)?;
+        Some((app, booster, at))
+    }
+
+    fn held(app: &App, type_id: i32) -> u32 {
+        app.docs[0]
+            .doc
+            .fit
+            .items
+            .iter()
+            .filter(|it| it.slot == rufa_sim::Slot::Cargo && it.type_id == type_id)
+            .map(|it| it.quantity)
+            .sum()
+    }
+
+    fn worn(app: &App, type_id: i32) -> usize {
+        app.docs[0]
+            .doc
+            .fit
+            .items
+            .iter()
+            .filter(|it| {
+                it.type_id == type_id
+                    && matches!(
+                        it.slot,
+                        rufa_sim::Slot::Booster(_) | rufa_sim::Slot::Implant(_)
+                    )
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_booster_used_from_the_hold_leaves_it() {
+        let Some((mut app, booster, at)) = hold_with_a_pair_of_boosters() else {
+            return;
+        };
+        let _ = app.update(Message::OpenMenu(at));
+        let _ = app.update(Message::WearFromCargo(at, false));
+        assert!(app.menu.is_none());
+        assert_eq!((held(&app, booster), worn(&app, booster)), (1, 1));
+
+        let at = app.docs[0]
+            .doc
+            .fit
+            .items
+            .iter()
+            .position(|it| it.slot == rufa_sim::Slot::Cargo)
+            .unwrap();
+        let _ = app.update(Message::WearFromCargo(at, false));
+        assert_eq!(
+            (held(&app, booster), worn(&app, booster)),
+            (0, 1),
+            "the last one empties the row and replaces the one in the head"
+        );
+    }
+
+    #[test]
+    fn a_booster_used_and_kept_stays_in_the_hold() {
+        let Some((mut app, booster, at)) = hold_with_a_pair_of_boosters() else {
+            return;
+        };
+        let _ = app.update(Message::WearFromCargo(at, true));
+        assert_eq!((held(&app, booster), worn(&app, booster)), (2, 1));
+        let _ = app.view();
+    }
+
+    #[test]
+    fn only_an_implant_or_a_booster_is_used_from_the_hold() {
+        let Some((mut app, _, _)) = hold_with_a_pair_of_boosters() else {
+            return;
+        };
+        let ammo = type_id(&app, "EMP S");
+        let _ = app.update(Message::AddItem(ammo));
+        let at = app.docs[0]
+            .doc
+            .fit
+            .items
+            .iter()
+            .position(|it| it.type_id == ammo)
+            .unwrap();
+        assert!(app.worn_from_cargo(at).is_none());
+        let before = app.docs[0].doc.fit.items.len();
+        let _ = app.update(Message::WearFromCargo(at, false));
+        assert_eq!(app.docs[0].doc.fit.items.len(), before);
+        assert_eq!(held(&app, ammo), 1);
+    }
+
+    #[test]
+    fn a_booster_dragged_onto_the_head_is_used() {
+        let Some((mut app, booster, at)) = hold_with_a_pair_of_boosters() else {
+            return;
+        };
+        let _ = app.update(Message::CursorMoved(iced::Point::new(100.0, 100.0)));
+        let _ = app.update(Message::PickUp(at));
+        assert!(app.drag.is_some_and(|drag| !drag.moving));
+        let _ = app.update(Message::CursorMoved(iced::Point::new(102.0, 101.0)));
+        assert!(app.drag.is_some_and(|drag| !drag.moving), "a shaky click");
+        let _ = app.update(Message::CursorMoved(iced::Point::new(100.0, 60.0)));
+        assert!(app.drag.is_some_and(|drag| drag.moving));
+        let _ = app.view();
+
+        let _ = app.update(Message::DragEnd);
+        assert_eq!(worn(&app, booster), 0, "dropped beside the head");
+        assert!(app.drag.is_none());
+
+        let _ = app.update(Message::CursorMoved(iced::Point::new(100.0, 100.0)));
+        let _ = app.update(Message::PickUp(at));
+        let _ = app.update(Message::CursorMoved(iced::Point::new(100.0, 60.0)));
+        let _ = app.update(Message::OverHead(true));
+        app.modifiers = Modifiers::CTRL;
+        let _ = app.update(Message::DragEnd);
+        app.modifiers = Modifiers::empty();
+        assert_eq!((held(&app, booster), worn(&app, booster)), (2, 1));
+        assert!(!app.over_head, "the next drag starts off the head");
+    }
+
+    #[test]
+    fn a_drag_cut_short_leaves_nothing_behind() {
+        let Some((mut app, booster, at)) = hold_with_a_pair_of_boosters() else {
+            return;
+        };
+        let _ = app.update(Message::PickUp(at));
+        let _ = app.update(Message::CursorMoved(iced::Point::new(0.0, 60.0)));
+        let _ = app.update(Message::OverHead(true));
+        let _ = app.update(Message::Undo);
+        assert!(app.drag.is_none() && !app.over_head);
+
+        let _ = app.update(Message::Redo);
+        let _ = app.update(Message::PickUp(at));
+        let _ = app.update(Message::CursorMoved(iced::Point::new(0.0, 120.0)));
+        let _ = app.update(Message::DragEnd);
+        assert_eq!(worn(&app, booster), 0, "the old hover does not count");
+    }
+
+    #[test]
+    fn the_item_window_closes_with_its_tab() {
+        let Some(mut app) = app() else { return };
+        let rifter = type_id(&app, "Rifter");
+        let dcu = type_id(&app, "Damage Control II");
+        let _ = app.update(Message::NewFit(rifter));
+        let _ = app.update(Message::AddItem(dcu));
+        let _ = app.update(Message::ItemStats(Some(0)));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.item_stats, None);
+        let _ = app.update(Message::Redo);
+        let _ = app.update(Message::ItemVariations(0));
+        assert_eq!(
+            (app.item_stats, app.item_tab),
+            (Some(0), ItemTab::Variations)
+        );
+        let _ = app.view();
+        let _ = app.update(Message::CloseTab(0));
+        assert_eq!(app.item_stats, None);
+    }
+
+    #[test]
+    fn a_module_row_is_not_picked_up() {
+        let Some(mut app) = app() else { return };
+        let rifter = type_id(&app, "Rifter");
+        let dcu = type_id(&app, "Damage Control II");
+        let _ = app.update(Message::NewFit(rifter));
+        let _ = app.update(Message::AddItem(dcu));
+        let _ = app.update(Message::PickUp(0));
+        assert!(app.drag.is_none());
+        assert_eq!(app.selected_item, Some(0), "it is still selected");
+    }
+
+    #[test]
+    fn item_stats_open_from_the_menu_and_close_on_escape() {
+        let Some(mut app) = app() else { return };
+        let rifter = type_id(&app, "Rifter");
+        let dcu = type_id(&app, "Damage Control II");
+        let _ = app.update(Message::NewFit(rifter));
+        let _ = app.update(Message::AddItem(dcu));
+        let _ = app.update(Message::OpenMenu(0));
+        let _ = app.view();
+        let _ = app.update(Message::ItemStats(Some(0)));
+        assert!(app.menu.is_none());
+        assert_eq!(app.item_stats, Some(0));
+        let _ = app.view();
+
+        let _ = app.update(Message::Key(keyboard::Event::KeyPressed {
+            key: Key::Named(keyboard::key::Named::Escape),
+            modified_key: Key::Named(keyboard::key::Named::Escape),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Escape),
+            location: keyboard::Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        }));
+        assert_eq!(app.item_stats, None);
+        assert_eq!(
+            app.selected_item,
+            Some(0),
+            "the first Escape only closes the window"
+        );
+
+        let _ = app.update(Message::ItemStats(Some(0)));
+        let _ = app.update(Message::RemoveItem(0));
+        assert_eq!(app.item_stats, None);
+    }
+
+    #[test]
+    fn the_menu_forgets_its_meta_tab_when_reopened() {
+        let Some(mut app) = app() else { return };
+        let rifter = type_id(&app, "Rifter");
+        let dcu = type_id(&app, "Damage Control II");
+        let _ = app.update(Message::NewFit(rifter));
+        let _ = app.update(Message::AddItem(dcu));
+        let _ = app.update(Message::OpenMenu(0));
+        let _ = app.update(Message::MenuMeta("Faction"));
+        assert_eq!(app.menu_meta, Some("Faction"));
+        let _ = app.view();
+        let _ = app.update(Message::OpenMenu(0));
+        assert_eq!(app.menu_meta, None);
     }
 
     #[test]
