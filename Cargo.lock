@@ -2277,7 +2277,7 @@ dependencies = [
 
 [[package]]
 name = "rufa-app"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "iced",
  "image",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "rufa-data"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "esf-data",
  "ring",
@@ -2301,7 +2301,7 @@ dependencies = [
 
 [[package]]
 name = "rufa-sim"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "esf-dogma-engine",
  "esf-format",
@@ -2310,7 +2310,7 @@ dependencies = [
 
 [[package]]
 name = "rufa-store"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "rufa-data",
  "rufa-sim",
