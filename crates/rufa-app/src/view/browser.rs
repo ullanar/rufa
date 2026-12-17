@@ -494,8 +494,8 @@ fn fit_row<'a>(
             container(text(hint).size(ui::SMALL))
                 .padding([ui::GAP, ui::PAD])
                 .style(theme::tooltip),
-            tooltip::Position::Left,
         )
+        .position(tooltip::Position::Left)
         .delay(std::time::Duration::from_millis(400))
     };
     let actions: El<'a> = if hovered {
