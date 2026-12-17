@@ -636,8 +636,8 @@ fn drone_pips<'a>(type_id: i32, stack: drones::Stack, room: drones::Room, cap: u
         )
         .padding(ui::field(4.0, 8.0))
         .style(theme::tooltip),
-        tooltip::Position::Left,
     )
+    .position(tooltip::Position::Left)
     .delay(std::time::Duration::from_millis(400))
     .boxed()
 }
@@ -1061,8 +1061,8 @@ fn item_row<'a>(
             )
             .padding(ui::field(4.0, 8.0))
             .style(theme::tooltip),
-            tooltip::Position::Right,
         )
+        .position(tooltip::Position::Right)
         .delay(std::time::Duration::from_millis(400))
         .boxed()
     };
