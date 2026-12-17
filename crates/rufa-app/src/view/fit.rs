@@ -544,7 +544,7 @@ fn drone_section<'a>(app: &'a App, doc: &'a Doc, compact: bool, width: f32) -> O
     let info_width = info_column(longest_info, width, fixed);
     let names = name_space(width, fixed + info_width);
     for type_id in types {
-        let room = drones::room(&game.info(), &ids, &doc.doc.calc, type_id);
+        let room = drones::room(game.info(), &ids, &doc.doc.calc, type_id);
         col = col.add(drone_row(app, doc, type_id, room, load, info_width, names));
     }
     Some(col.boxed())
@@ -1206,9 +1206,9 @@ fn context_menu<'a>(app: &'a App, doc: &'a Doc, i: usize, width: f32) -> El<'a> 
         let info = game.info();
         let mut charges = ui::line().spacing(3);
         let mut any = false;
-        for group in rufa_sim::place::charge_groups(&info, &ids, item.type_id) {
+        for group in rufa_sim::place::charge_groups(info, &ids, item.type_id) {
             for charge in game.catalog.charges_in_group(group) {
-                if !rufa_sim::place::accepts_charge(&info, &ids, item.type_id, charge.id) {
+                if !rufa_sim::place::accepts_charge(info, &ids, item.type_id, charge.id) {
                     continue;
                 }
                 any = true;

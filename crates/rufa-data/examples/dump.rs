@@ -1,10 +1,10 @@
-use rufa_data::{Bundle, eve};
+use rufa_data::Bundle;
 
 fn main() {
     let dir = rufa_data::data_dir();
     let bundle = Bundle::open(&dir).expect("sde.dat in data dir");
-    let (bytes, _) = bundle.leak();
-    let raw = eve::root_as_sde(bytes).expect("valid sde.dat");
+    let sde = &bundle.sde;
+    let raw = sde.root();
     let what = std::env::args().nth(1).unwrap_or_default();
     match what.as_str() {
         "attrs" => {
@@ -26,7 +26,6 @@ fn main() {
         }
         "type" => {
             let id: i32 = std::env::args().nth(2).unwrap().parse().unwrap();
-            let sde = rufa_data::Sde::new(bytes).unwrap();
             let t = sde.get_type(id).unwrap();
             println!(
                 "{} group={} cat={} market={}",
@@ -81,7 +80,6 @@ fn main() {
             }
         }
         "id" => {
-            let sde = rufa_data::Sde::new(bytes).unwrap();
             let name: Vec<String> = std::env::args().skip(2).collect();
             let name = name.join(" ");
             match sde.type_name_to_id(&name) {
@@ -93,7 +91,6 @@ fn main() {
             let id: i32 = std::env::args().nth(2).unwrap().parse().unwrap();
             for g in raw.groups().into_iter().flatten().filter(|g| g.id() == id) {
                 for tid in g.type_ids().into_iter().flatten() {
-                    let sde = rufa_data::Sde::new(bytes).unwrap();
                     if let Some(t) = sde.get_type(tid) {
                         println!("{}\t{}\tpublished={}", t.id(), t.name(), t.published());
                     }

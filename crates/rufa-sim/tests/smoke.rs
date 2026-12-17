@@ -1,4 +1,4 @@
-use rufa_data::{Bundle, InfoNameSde, InfoSde};
+use rufa_data::{Bundle, InfoNameSde};
 
 const EFT: &str = "[Rifter, smoke]
 Damage Control II
@@ -25,13 +25,13 @@ fn rifter_has_ehp_and_dps() {
         return;
     };
     let bundle = Bundle::open(std::path::Path::new(&dir)).expect("sde.dat present");
-    let sde = bundle.sde().expect("valid sde.dat");
-    let names = InfoNameSde::new(&sde, None).expect("name index");
+    let sde = &bundle.sde;
+    let names = InfoNameSde::new(sde, None).expect("name index");
     let fit = rufa_sim::format::eft::load_eft(&names, EFT).expect("EFT parses");
-    let fit = rufa_sim::fit_with_skill_level(&sde, fit, 5);
+    let fit = rufa_sim::fit_with_skill_level(sde, fit, 5);
 
-    let info = InfoSde::new(&sde);
-    let calc = rufa_sim::calculate(&info, &fit);
+    let info = sde;
+    let calc = rufa_sim::calculate(info, &fit);
 
     let ehp = sde
         .attribute_name_to_id("ehp")
