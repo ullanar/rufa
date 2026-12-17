@@ -1,10 +1,14 @@
 mod browser;
 mod fit;
 mod graph;
+mod item;
 mod stats;
 
 use iced::widget::Widget;
-use iced::widget::{button, column, container, pane_grid, row, space, stack, text, text_input};
+use iced::widget::{
+    button, column, container, mouse_area, opaque, pane_grid, responsive, row, space, stack, text,
+    text_input,
+};
 use iced::{Element, Length};
 
 use crate::theme;
@@ -50,7 +54,39 @@ pub fn root(app: &App) -> Element<'_, Message> {
     if app.update_prompt {
         return stack![body, update_window(app)].boxed();
     }
+    if let Some(i) = app.item_stats
+        && let Some(doc) = app.docs.get(app.active)
+        && i < doc.doc.fit.items.len()
+    {
+        return stack![body, item_window(app, doc, i)].boxed();
+    }
     body.boxed()
+}
+
+/// The stats of one fitted item over a scrim. A press on the scrim closes
+/// it, a press on the card stays in the card.
+fn item_window<'a>(app: &'a App, doc: &'a crate::Doc, i: usize) -> El<'a> {
+    responsive(move |size| {
+        let width = item::WINDOW_WIDTH.min(size.width - 2.0 * ui::PAD_CARD);
+        let height = item::WINDOW_HEIGHT.min(size.height - 2.0 * ui::PAD_CARD);
+        opaque(
+            mouse_area(
+                container(opaque(
+                    container(item::window(app, doc, i, width))
+                        .padding(ui::PAD_WIDE)
+                        .style(theme::dialog)
+                        .width(width)
+                        .height(height),
+                ))
+                .center(Length::Fill)
+                .style(theme::scrim),
+            )
+            .on_press(Message::ItemStats(None)),
+        )
+        .capture_scroll(true)
+        .boxed()
+    })
+    .boxed()
 }
 
 fn paragraph(s: String) -> El<'static> {

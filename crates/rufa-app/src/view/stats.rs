@@ -1,7 +1,6 @@
 use iced::widget::Widget;
 use iced::widget::{button, column, container, pick_list, responsive, row, slider, space, text};
 use iced::{Color, Length};
-use rufa_data::Info;
 use rufa_sim::stats::{Layer, Stats};
 
 use crate::fmt;
@@ -114,7 +113,7 @@ fn stats_body<'a>(app: &'a App, doc: &'a crate::Doc, pane: f32) -> El<'a> {
             name,
             headline,
             app.stats_folded.contains(name),
-            item_attributes(app, doc, item),
+            super::item::pane(app, doc, item),
         ));
     }
     ui::scroll(container(col).padding(iced::Padding {
@@ -868,118 +867,7 @@ fn price<'a>(app: &'a App, doc: &'a crate::Doc, avail: f32) -> El<'a> {
     .boxed()
 }
 
-fn item_attributes<'a>(app: &'a App, doc: &'a crate::Doc, i: usize) -> El<'a> {
-    let Ok(game) = &app.game else {
-        return space().boxed();
-    };
-    let item = &doc.doc.fit.items[i];
-    let mut col = column![ui::title(app.type_name(item.type_id))].spacing(3);
-    if let Some(ty) = game.sde.get_type(item.type_id) {
-        let variants = game.catalog.variations(ty.market_group_id(), ty.group_id());
-        if variants.len() > 1 {
-            let mut line = row![ui::label("VARIANTS")]
-                .spacing(3)
-                .align_y(iced::Alignment::Center);
-            for v in variants {
-                line = line.add(
-                    button(text(&v.name).size(ui::MICRO))
-                        .padding(ui::pill_tight(5.0))
-                        .style(theme::chip(v.id == item.type_id))
-                        .on_press(Message::ReplaceItem(i, v.id)),
-                );
-            }
-            col = col.add(line.wrap());
-        }
-    }
-    if let Some(ids) = app.ids
-        && rufa_sim::place::Rack::of_slot(item.slot).is_some()
-    {
-        let info = game.info();
-        let groups = rufa_sim::place::charge_groups(info, &ids, item.type_id);
-        let mut charges = row![ui::label("CHARGES")]
-            .spacing(3)
-            .align_y(iced::Alignment::Center);
-        let mut any = false;
-        for group in groups {
-            for charge in game.catalog.charges_in_group(group) {
-                if !rufa_sim::place::accepts_charge(info, &ids, item.type_id, charge.id) {
-                    continue;
-                }
-                any = true;
-                let loaded = item.charge.as_ref().is_some_and(|c| c.type_id == charge.id);
-                charges = charges.add(
-                    button(text(&charge.name).size(ui::MICRO))
-                        .padding(ui::pill_tight(5.0))
-                        .style(theme::chip(loaded))
-                        .on_press(Message::LoadCharge(i, Some(charge.id))),
-                );
-            }
-        }
-        if any {
-            charges = charges.add(
-                button(text("none").size(ui::MICRO))
-                    .padding(ui::pill_tight(5.0))
-                    .style(theme::ghost)
-                    .on_press(Message::LoadCharge(i, None)),
-            );
-            col = col.add(charges.wrap());
-        }
-    }
-    if app.ids.is_some() {
-        col = col.add(mutation_controls(app, game, doc, i));
-        col = col.add(toggle_controls(game, doc, i));
-        col = col.add(compare_variants(game, item.type_id));
-    }
-    let Some(result) = doc.doc.calc.items.get(i) else {
-        return col.boxed();
-    };
-    let mut rows: Vec<(String, String, bool)> = Vec::new();
-    for (id, value) in &result.attributes {
-        let Some(label) = game.catalog.attr_label(*id) else {
-            continue;
-        };
-        if !label.published || label.display_name.is_empty() {
-            continue;
-        }
-        let shown = match label.unit.as_str() {
-            "%" => format!("{}%", fmt::num(value.value, 2)),
-            "ms" => fmt::seconds(value.value / 1000.0),
-            "m" => fmt::distance(value.value),
-            unit => format!("{} {unit}", fmt::num(value.value, 2))
-                .trim_end()
-                .to_string(),
-        };
-        let modified = (value.value - value.base).abs() > 1e-9;
-        rows.push((label.display_name.clone(), shown, modified));
-    }
-    rows.sort();
-    col = col.add(ui::rule());
-    for (label, value, modified) in rows {
-        let color = if modified { theme::ACCENT } else { theme::TEXT };
-        col = col.add(
-            row![
-                container(
-                    text(label)
-                        .size(ui::SMALL)
-                        .color(theme::TEXT_SECONDARY)
-                        .wrapping(text::Wrapping::None)
-                )
-                .clip(true)
-                .width(Length::Fill),
-                text(value)
-                    .size(ui::SMALL)
-                    .font(theme::UI_MEDIUM)
-                    .color(color)
-                    .wrapping(text::Wrapping::None),
-            ]
-            .spacing(ui::GAP)
-            .align_y(iced::Alignment::Center),
-        );
-    }
-    col.boxed()
-}
-
-fn mutation_controls<'a>(
+pub(super) fn mutation_controls<'a>(
     app: &'a App,
     game: &'static rufa_data::Game,
     doc: &'a crate::Doc,
@@ -1095,7 +983,11 @@ fn mutation_controls<'a>(
     col.boxed()
 }
 
-fn toggle_controls<'a>(game: &'static rufa_data::Game, doc: &'a crate::Doc, i: usize) -> El<'a> {
+pub(super) fn toggle_controls<'a>(
+    game: &'static rufa_data::Game,
+    doc: &'a crate::Doc,
+    i: usize,
+) -> El<'a> {
     use rufa_sim::edit;
     let item = &doc.doc.fit.items[i];
     let info = game.info();
@@ -1137,148 +1029,6 @@ fn toggle_controls<'a>(game: &'static rufa_data::Game, doc: &'a crate::Doc, i: u
         col = col.add(line.wrap());
     }
     col.boxed()
-}
-
-fn compare_variants<'a>(game: &'static rufa_data::Game, type_id: i32) -> El<'a> {
-    responsive(move |size| compare_table(game, type_id, size.width)).boxed()
-}
-
-fn compare_table<'a>(game: &'static rufa_data::Game, type_id: i32, width: f32) -> El<'a> {
-    let Some(ty) = game.sde.get_type(type_id) else {
-        return ui::col().boxed();
-    };
-    let label_width = (width * 0.42).clamp(60.0, 150.0);
-    let columns = (((width - label_width) / 46.0) as usize).clamp(1, 5);
-    let all = game.catalog.variations(ty.market_group_id(), ty.group_id());
-    if all.len() < 2 {
-        return ui::col().boxed();
-    }
-    let mut variants: Vec<&rufa_data::TypeRef> = all.iter().filter(|v| v.id == type_id).collect();
-    variants.extend(all.iter().filter(|v| v.id != type_id));
-    variants.truncate(columns);
-    if variants.len() < 2 {
-        return ui::col().boxed();
-    }
-
-    let info = game.info();
-    let values: Vec<std::collections::BTreeMap<i32, f64>> = variants
-        .iter()
-        .map(|v| {
-            info.get_dogma_attributes(v.id)
-                .into_iter()
-                .flatten()
-                .map(|a| (a.attribute_id(), f64::from(a.value())))
-                .collect()
-        })
-        .collect();
-    let mut differing: Vec<i32> = Vec::new();
-    for map in &values {
-        for id in map.keys() {
-            let Some(label) = game.catalog.attr_label(*id) else {
-                continue;
-            };
-            if !label.published || label.display_name.is_empty() || differing.contains(id) {
-                continue;
-            }
-            let first = values[0].get(id).copied();
-            if values.iter().any(|m| m.get(id).copied() != first) {
-                differing.push(*id);
-            }
-        }
-    }
-    if differing.is_empty() {
-        return ui::col().boxed();
-    }
-
-    let names = short_names(&variants);
-    let cell_width = ((width - label_width) / variants.len() as f32).max(28.0);
-    let cell = |shown: String, color: Color| {
-        container(
-            text(shown)
-                .size(ui::MICRO)
-                .color(color)
-                .wrapping(text::Wrapping::None)
-                .align_x(iced::alignment::Horizontal::Right)
-                .width(Length::Fill),
-        )
-        .clip(true)
-        .width(cell_width)
-    };
-    let mut header = row![
-        container(ui::label("COMPARE"))
-            .clip(true)
-            .width(label_width)
-    ];
-    for (n, name) in names.iter().enumerate() {
-        let color = if variants[n].id == type_id {
-            theme::ACCENT
-        } else {
-            theme::MUTED
-        };
-        header = header.add(cell(name.clone(), color));
-    }
-
-    let mut table = column![header].spacing(1);
-    for id in differing {
-        let label = game
-            .catalog
-            .attr_label(id)
-            .map(|l| l.display_name.clone())
-            .unwrap_or_default();
-        let mut line = row![
-            container(
-                text(label)
-                    .size(ui::MICRO)
-                    .color(theme::TEXT_SECONDARY)
-                    .wrapping(text::Wrapping::None)
-            )
-            .clip(true)
-            .width(label_width)
-        ];
-        for (n, map) in values.iter().enumerate() {
-            let shown = map
-                .get(&id)
-                .map(|v| fmt::num(*v, 2))
-                .unwrap_or_else(|| "-".to_string());
-            let color = if variants[n].id == type_id {
-                theme::ACCENT
-            } else {
-                theme::TEXT
-            };
-            line = line.add(cell(shown, color));
-        }
-        table = table.add(line);
-    }
-    table.boxed()
-}
-
-fn short_names(variants: &[&rufa_data::TypeRef]) -> Vec<String> {
-    let words: Vec<Vec<&str>> = variants
-        .iter()
-        .map(|v| v.name.split_whitespace().collect())
-        .collect();
-    let shared: Vec<&str> = words[0]
-        .iter()
-        .copied()
-        .filter(|w| words.iter().all(|other| other.contains(w)))
-        .collect();
-    words
-        .iter()
-        .enumerate()
-        .map(|(n, parts)| {
-            let kept: Vec<&str> = parts
-                .iter()
-                .copied()
-                .filter(|w| !shared.contains(w))
-                .collect();
-            let name = if kept.is_empty() {
-                variants[n].name.clone()
-            } else {
-                kept.join(" ")
-            };
-            ui::clip(&name, 9)
-        })
-        .collect()
 }
 
 #[cfg(test)]

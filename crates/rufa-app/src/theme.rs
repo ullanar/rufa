@@ -152,6 +152,18 @@ pub fn card(_theme: &Theme) -> container::Style {
     boxed(RAISED, Some(HAIRLINE), 6.0)
 }
 
+/// A window that floats over the panes and takes the input until closed.
+pub fn dialog(_theme: &Theme) -> container::Style {
+    container::Style {
+        shadow: iced::Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.65),
+            offset: iced::Vector::new(0.0, 16.0),
+            blur_radius: 48.0,
+        },
+        ..boxed(RAISED, Some(EDGE), 8.0)
+    }
+}
+
 pub fn fill(color: Color) -> impl Fn(&Theme) -> container::Style {
     move |_| boxed(color, None, 0.0)
 }
@@ -347,6 +359,38 @@ pub fn list_item(selected: bool) -> impl Fn(&Theme, button::Status) -> button::S
                 button::Status::Hovered => flat(Some(OVERLAY), TEXT, None, 4.0),
                 _ => flat(None, TEXT_SECONDARY, None, 4.0),
             }
+        }
+    }
+}
+
+/// A row of the context menu, which sits on OVERLAY.
+pub fn menu_item(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        if selected {
+            flat(Some(ACCENT_WASH), ACCENT, None, 4.0)
+        } else {
+            match status {
+                button::Status::Hovered => flat(Some(EDGE), TEXT, None, 4.0),
+                _ => flat(None, TEXT, None, 4.0),
+            }
+        }
+    }
+}
+
+pub fn menu_danger(_theme: &Theme, status: button::Status) -> button::Style {
+    match status {
+        button::Status::Hovered => flat(Some(DANGER_FILL), DANGER_TEXT, None, 4.0),
+        _ => flat(None, DANGER_TEXT, None, 4.0),
+    }
+}
+
+/// Where a dragged row may land; `over` while the cursor is on it.
+pub fn drop_zone(over: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| {
+        if over {
+            boxed(ACCENT_WASH, Some(ACCENT), 4.0)
+        } else {
+            boxed(RAISED, Some(ACCENT_LINE), 4.0)
         }
     }
 }

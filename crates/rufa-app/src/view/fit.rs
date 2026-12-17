@@ -7,7 +7,7 @@ use iced::widget::{
 use iced::{Color, Length};
 use rufa_data::icons::Kind;
 use rufa_sim::drones;
-use rufa_sim::place::Rack;
+use rufa_sim::place::{Placement, Rack};
 use rufa_sim::projection::Projected;
 use rufa_sim::{Slot, State};
 
@@ -69,14 +69,20 @@ pub fn view(app: &App) -> El<'_> {
     let body: El<'_> = match app.docs.get(app.active) {
         Some(doc) => responsive(move |size| {
             let list = mouse_area(ui::scroll(slots(app, doc, size.width)).height(Length::Fill))
-                .on_move(Message::CursorMoved);
+                .on_move(Message::CursorMoved)
+                .on_release(Message::DragEnd);
             let mut layers: Vec<El<'_>> = vec![list.boxed()];
             if let Some((i, at)) = app.menu
                 && i < doc.doc.fit.items.len()
             {
-                let width = 360.0f32.min(size.width - 16.0);
+                let width = MENU_WIDTH.min(size.width - 16.0);
                 let x = at.x.min((size.width - width - 8.0).max(0.0));
-                let y = at.y.min((size.height - 60.0).max(0.0));
+                let room = if Rack::of_slot(doc.doc.fit.items[i].slot).is_some() {
+                    MENU_ROOM
+                } else {
+                    MENU_ROOM_SHORT
+                };
+                let y = at.y.min((size.height - room).max(0.0));
                 layers.push(
                     mouse_area(space().width(Length::Fill).height(Length::Fill))
                         .on_press(Message::CloseMenu)
@@ -89,6 +95,22 @@ pub fn view(app: &App) -> El<'_> {
                         .height(Length::Shrink.max(max_height)))
                     .x(x)
                     .y(y)
+                    .boxed(),
+                );
+            }
+            if let Some(drag) = app.drag.filter(|drag| drag.moving)
+                && let Some(item) = doc.doc.fit.items.get(drag.item)
+            {
+                layers.push(
+                    pin(container(
+                        text(app.type_name(item.type_id))
+                            .size(ui::SMALL)
+                            .wrapping(text::Wrapping::None),
+                    )
+                    .padding([ui::GAP, ui::PAD])
+                    .style(theme::tooltip))
+                    .x(app.cursor.x + 14.0)
+                    .y(app.cursor.y + 12.0)
                     .boxed(),
                 );
             }
@@ -337,6 +359,12 @@ fn empty_row<'a>(label: String, rail: Color, rack: Option<Rack>) -> El<'a> {
 
 type SlotFilter = fn(Slot) -> bool;
 
+const MENU_WIDTH: f32 = 320.0;
+/// Height kept free below the top edge of a module menu.
+const MENU_ROOM: f32 = 360.0;
+/// The same for a menu without charges and variations.
+const MENU_ROOM_SHORT: f32 = 200.0;
+
 /// What `price_cell` reserves, row spacing included.
 const PRICE_WIDTH: f32 = 90.0;
 /// A module name narrower than this says nothing, so other columns give way.
@@ -484,6 +512,10 @@ fn slots<'a>(app: &'a App, doc: &'a Doc, width: f32) -> El<'a> {
         ),
         ("Cargo", |s| s == Slot::Cargo, theme::RAIL_SERVICE),
     ];
+    let dragged = app
+        .drag
+        .filter(|drag| drag.moving)
+        .and_then(|drag| app.worn_from_cargo(drag.item));
     for (label, matches, rail) in sections {
         let indexes: Vec<usize> = fit
             .items
@@ -492,17 +524,22 @@ fn slots<'a>(app: &'a App, doc: &'a Doc, width: f32) -> El<'a> {
             .filter(|(_, it)| matches(it.slot))
             .map(|(i, _)| i)
             .collect();
-        if indexes.is_empty() {
+        let target = matches!(
+            (label, dragged),
+            ("Implants", Some(Placement::Implant(_))) | ("Boosters", Some(Placement::Booster(_)))
+        );
+        if indexes.is_empty() && !target {
             continue;
         }
-        col = col.add(container(ui::eyebrow(label)).padding(iced::Padding {
+        let mut part = ui::col().spacing(1);
+        part = part.add(container(ui::eyebrow(label)).padding(iced::Padding {
             top: 8.0,
             right: 6.0,
             bottom: 2.0,
             left: 2.0,
         }));
         for i in indexes {
-            col = col.add(item_row(
+            part = part.add(item_row(
                 app,
                 doc,
                 i,
@@ -511,6 +548,16 @@ fn slots<'a>(app: &'a App, doc: &'a Doc, width: f32) -> El<'a> {
                 charge_width,
                 info_width,
             ));
+        }
+        if target {
+            part = part.add(drop_row(app));
+            col = col.add(
+                mouse_area(part)
+                    .on_enter(Message::OverHead(true))
+                    .on_exit(Message::OverHead(false)),
+            );
+        } else {
+            col = col.add(part);
         }
     }
 
@@ -1006,6 +1053,32 @@ fn item_info(app: &App, doc: &Doc, i: usize) -> Vec<String> {
     parts
 }
 
+/// The landing strip a dragged implant or booster is dropped on.
+fn drop_row<'a>(app: &App) -> El<'a> {
+    let hint = if app.modifiers.control() {
+        "Drop to use, the cargo keeps its copy"
+    } else {
+        "Drop to use  \u{b7}  hold Ctrl to keep it in cargo"
+    };
+    container(
+        text(hint)
+            .size(ui::SMALL)
+            .color(if app.over_head {
+                theme::TEXT
+            } else {
+                theme::TEXT_SECONDARY
+            })
+            .wrapping(text::Wrapping::None),
+    )
+    .clip(true)
+    .height(ui::ROW)
+    .padding([0.0, ui::PAD])
+    .align_y(iced::Alignment::Center)
+    .width(Length::Fill)
+    .style(theme::drop_zone(app.over_head))
+    .boxed()
+}
+
 fn item_row<'a>(
     app: &'a App,
     doc: &'a Doc,
@@ -1075,19 +1148,29 @@ fn item_row<'a>(
             .boxed(),
         None => space().width(18).height(18).boxed(),
     };
+    let name_cell: El<'a> = container(
+        text(ui::clip_px(&name, names, ui::BODY))
+            .size(ui::BODY)
+            .font(theme::UI_MEDIUM)
+            .color(theme::TEXT)
+            .wrapping(text::Wrapping::None),
+    )
+    .clip(true)
+    .width(Length::Fill)
+    .boxed();
+    let name_cell: El<'a> = if app.worn_from_cargo(i).is_some() {
+        mouse_area(name_cell)
+            .on_press(Message::PickUp(i))
+            .interaction(iced::mouse::Interaction::Grab)
+            .boxed()
+    } else {
+        name_cell
+    };
     let mut line = row![
         container(space().width(3).height(Length::Fill)).style(theme::rounded(rail_shown, 1.0)),
         glyph,
         icon,
-        container(
-            text(ui::clip_px(&name, names, ui::BODY))
-                .size(ui::BODY)
-                .font(theme::UI_MEDIUM)
-                .color(theme::TEXT)
-                .wrapping(text::Wrapping::None)
-        )
-        .clip(true)
-        .width(Length::Fill),
+        name_cell,
         charge_cell(
             i,
             charge,
@@ -1178,13 +1261,6 @@ fn context_menu<'a>(app: &'a App, doc: &'a Doc, i: usize, width: f32) -> El<'a> 
     } else {
         name.clone()
     };
-    let mut col = column![
-        text(title)
-            .size(ui::BODY)
-            .font(theme::UI_MEDIUM)
-            .color(theme::TEXT)
-    ]
-    .spacing(ui::GAP);
     let chip = |label: String, on: bool, msg: Message| {
         button(text(label).size(ui::SMALL))
             .padding(ui::pill_tight(7.0))
@@ -1192,14 +1268,95 @@ fn context_menu<'a>(app: &'a App, doc: &'a Doc, i: usize, width: f32) -> El<'a> 
             .on_press(msg)
     };
     let entry = |label: String, msg: Message| {
-        button(text(label).size(ui::BODY).width(Length::Fill))
-            .padding(ui::pill(ui::PAD))
-            .width(Length::Fill)
-            .style(theme::list_item(false))
-            .on_press(msg)
+        button(
+            text(label)
+                .size(ui::BODY)
+                .width(Length::Fill)
+                .wrapping(text::Wrapping::None),
+        )
+        .padding(ui::pill(ui::PAD))
+        .width(Length::Fill)
+        .style(theme::menu_item(false))
+        .on_press(msg)
     };
     let is_module = Rack::of_slot(item.slot).is_some();
     let is_drone = item.slot == Slot::DroneBay;
+    let has_state =
+        !is_drone && !matches!(item.slot, Slot::Cargo | Slot::Implant(_) | Slot::Booster(_));
+
+    let mut head = row![
+        container(
+            text(title)
+                .size(ui::BODY)
+                .font(theme::UI_MEDIUM)
+                .color(theme::TEXT)
+                .wrapping(text::Wrapping::None),
+        )
+        .clip(true)
+        .width(Length::Fill),
+    ]
+    .spacing(ui::GAP_ROW)
+    .align_y(iced::Alignment::Center);
+    if count == 1
+        && let Some(price) = app.item_price(item)
+    {
+        head = head.add(
+            text(format!("{} ISK", fmt::short(price)))
+                .size(ui::SMALL)
+                .color(theme::MUTED)
+                .wrapping(text::Wrapping::None),
+        );
+    }
+    let mut col = ui::col().spacing(ui::GAP);
+    col = col.add(container(head).padding([ui::TIGHT, ui::PAD]));
+
+    if has_state {
+        let max = doc
+            .doc
+            .calc
+            .items
+            .get(i)
+            .map(|r| r.max_state)
+            .unwrap_or(State::Online);
+        let mut states = ui::line().spacing(3);
+        for s in [
+            State::Offline,
+            State::Online,
+            State::Active,
+            State::Overload,
+        ] {
+            if s > max {
+                continue;
+            }
+            states = states.add(chip(
+                state_name(s).to_string(),
+                item.state == s,
+                Message::MenuState(s),
+            ));
+        }
+        col = col.add(container(states.wrap()).padding([0.0, ui::PAD]));
+    }
+    if is_drone {
+        let stack = drones::stack(&doc.doc.fit, item.type_id);
+        col = col.add(
+            container(
+                row![
+                    chip(
+                        "Launch all".to_string(),
+                        stack.launched == stack.total(),
+                        Message::DroneLaunched(item.type_id, stack.total()),
+                    ),
+                    chip(
+                        "Recall all".to_string(),
+                        stack.launched == 0,
+                        Message::DroneLaunched(item.type_id, 0),
+                    ),
+                ]
+                .spacing(3),
+            )
+            .padding([0.0, ui::PAD]),
+        );
+    }
     if let (Ok(game), Some(ids)) = (&app.game, app.ids)
         && is_module
     {
@@ -1226,31 +1383,38 @@ fn context_menu<'a>(app: &'a App, doc: &'a Doc, i: usize, width: f32) -> El<'a> 
                 item.charge.is_none(),
                 Message::MenuCharge(None),
             ));
-            col = col.add(ui::label("CHARGE"));
-            col = col.add(charges.wrap());
+            col = col.add(menu_label("CHARGE"));
+            col = col.add(container(charges.wrap()).padding([0.0, ui::PAD]));
         }
     }
+
     col = col.add(ui::rule());
-    col = col.add(entry(
-        format!("{} Stats", ui::clip(&name, 28)),
-        Message::CloseMenu,
-    ));
-    col = col.add(entry("Market Group".to_string(), Message::MenuMarketJump));
-    if item.slot != Slot::Cargo {
-        col = col.add(entry("Move To Cargo".to_string(), Message::MoveToCargo(i)));
+    let mut actions = ui::col().spacing(1);
+    if count == 1 {
+        actions = actions.add(entry("Show Stats".to_string(), Message::ItemStats(Some(i))));
+        if app.worn_from_cargo(i).is_some() {
+            actions = actions.add(entry("Use".to_string(), Message::WearFromCargo(i, false)));
+            actions = actions.add(entry(
+                "Use And Keep In Cargo".to_string(),
+                Message::WearFromCargo(i, true),
+            ));
+        }
     }
-    col = col.add(entry(
-        if count > 1 {
-            format!("Remove {count} items")
-        } else {
-            "Remove".to_string()
-        },
-        Message::MenuRemove,
-    ));
-    col = col.add(entry(
-        "Remove All Similar".to_string(),
-        Message::MenuRemoveSimilar,
-    ));
+    actions = actions.add(entry("Market Group".to_string(), Message::MenuMarketJump));
+    if is_module {
+        actions = actions.add(entry(
+            format!("Fill With {}", ui::clip(&name, 28)),
+            Message::MenuFill,
+        ));
+    }
+    if is_drone {
+        actions = actions.add(entry("Fill The Drone Bay".to_string(), Message::MenuFill));
+    }
+    if item.slot != Slot::Cargo && count == 1 {
+        actions = actions.add(entry("Move To Cargo".to_string(), Message::MoveToCargo(i)));
+    }
+    col = col.add(actions);
+
     if let Ok(game) = &app.game
         && is_module
     {
@@ -1258,29 +1422,7 @@ fn context_menu<'a>(app: &'a App, doc: &'a Doc, i: usize, width: f32) -> El<'a> 
             let variants = game.catalog.variations(ty.market_group_id(), ty.group_id());
             if variants.len() > 1 {
                 col = col.add(ui::rule());
-                col = col.add(ui::label("VARIATIONS"));
-                for (label, ids) in meta_groups(game, variants) {
-                    col = col.add(text(label).size(ui::MICRO).color(theme::MUTED));
-                    for (id, vname) in ids {
-                        let on = id == item.type_id;
-                        col = col.add(
-                            button(
-                                container(
-                                    text(vname)
-                                        .size(ui::SMALL)
-                                        .color(if on { theme::ACCENT } else { theme::TEXT })
-                                        .wrapping(text::Wrapping::None),
-                                )
-                                .clip(true)
-                                .width(Length::Fill),
-                            )
-                            .padding(ui::pill(8.0))
-                            .width(Length::Fill)
-                            .style(theme::list_item(on))
-                            .on_press(Message::MenuVariant(id)),
-                        );
-                    }
-                }
+                col = col.add(variations(app, game, variants, item.type_id));
             }
         }
         let base = item
@@ -1290,16 +1432,15 @@ fn context_menu<'a>(app: &'a App, doc: &'a Doc, i: usize, width: f32) -> El<'a> 
             .unwrap_or(item.type_id);
         let plasmids = rufa_sim::edit::mutaplasmids_for(&game.sde, base);
         if !plasmids.is_empty() {
-            col = col.add(ui::label("APPLY MUTAPLASMID"));
+            col = col.add(ui::rule());
+            col = col.add(menu_label("MUTAPLASMID"));
             let mut line = ui::line().spacing(3);
             for p in &plasmids {
-                let short = app
-                    .type_name(*p)
-                    .split(' ')
-                    .next()
-                    .unwrap_or("")
-                    .to_string();
-                line = line.add(chip(short, false, Message::MenuMutate(*p)));
+                line = line.add(chip(
+                    plasmid_grade(app.type_name(*p)),
+                    false,
+                    Message::MenuMutate(*p),
+                ));
             }
             if item.mutation.is_some() {
                 line = line.add(chip(
@@ -1308,75 +1449,126 @@ fn context_menu<'a>(app: &'a App, doc: &'a Doc, i: usize, width: f32) -> El<'a> 
                     Message::RevertMutation(i),
                 ));
             }
-            col = col.add(line.wrap());
+            col = col.add(container(line.wrap()).padding([0.0, ui::PAD]));
         }
-        col = col.add(ui::rule());
-        col = col.add(entry(
-            format!("Fill With {}", ui::clip(&name, 24)),
-            Message::MenuFill,
-        ));
-    }
-    if is_drone {
-        let stack = drones::stack(&doc.doc.fit, item.type_id);
-        col = col.add(ui::rule());
-        col = col.add(entry("Fill The Drone Bay".to_string(), Message::MenuFill));
-        col = col.add(ui::label("IN SPACE"));
-        col = col.add(
-            row![
-                chip(
-                    "Launch all".to_string(),
-                    stack.launched == stack.total(),
-                    Message::DroneLaunched(item.type_id, stack.total()),
-                ),
-                chip(
-                    "Recall all".to_string(),
-                    stack.launched == 0,
-                    Message::DroneLaunched(item.type_id, 0),
-                ),
-            ]
-            .spacing(3),
-        );
-        return container(ui::scroll(col))
-            .padding(ui::PAD)
-            .width(width)
-            .style(theme::tooltip)
-            .boxed();
     }
 
-    let max = doc
-        .doc
-        .calc
-        .items
-        .get(i)
-        .map(|r| r.max_state)
-        .unwrap_or(State::Online);
-    let mut states = ui::line().spacing(3);
-    for s in [
-        State::Offline,
-        State::Online,
-        State::Active,
-        State::Overload,
-    ] {
-        if s > max {
-            continue;
-        }
-        states = states.add(chip(
-            state_name(s).to_string(),
-            item.state == s,
-            Message::MenuState(s),
-        ));
-    }
     col = col.add(ui::rule());
-    col = col.add(ui::label("STATE"));
-    col = col.add(states);
+    let danger = |label: String, msg: Message| {
+        button(
+            text(label)
+                .size(ui::BODY)
+                .width(Length::Fill)
+                .wrapping(text::Wrapping::None),
+        )
+        .padding(ui::pill(ui::PAD))
+        .width(Length::Fill)
+        .style(theme::menu_danger)
+        .on_press(msg)
+    };
+    let mut removal = ui::col().spacing(1);
+    removal = removal.add(danger(
+        if count > 1 {
+            format!("Remove {count} Items")
+        } else {
+            "Remove".to_string()
+        },
+        Message::MenuRemove,
+    ));
+    removal = removal.add(danger(
+        "Remove All Similar".to_string(),
+        Message::MenuRemoveSimilar,
+    ));
+    col = col.add(removal);
+
     container(ui::scroll(col))
-        .padding(ui::PAD)
+        .padding(ui::GAP)
         .width(width)
         .style(theme::tooltip)
         .boxed()
 }
 
-fn meta_groups<'a>(
+/// The words that tell one mutaplasmid of a module from the next: the grade,
+/// with Glorified kept in front of it.
+fn plasmid_grade(name: &str) -> String {
+    let mut words = name.split(' ');
+    match (words.next(), words.next()) {
+        (Some("Glorified"), Some(grade)) => format!("Glorified {grade}"),
+        (Some(grade), _) => grade.to_string(),
+        (None, _) => String::new(),
+    }
+}
+
+fn menu_label<'a>(s: &'static str) -> El<'a> {
+    container(ui::label(s)).padding([0.0, ui::PAD]).boxed()
+}
+
+/// The meta groups as tabs and the variants of the open group as rows.
+fn variations<'a>(
+    app: &App,
+    game: &'static rufa_data::Game,
+    variants: &'a [rufa_data::TypeRef],
+    current: i32,
+) -> El<'a> {
+    let groups = meta_groups(game, variants);
+    let own = groups
+        .iter()
+        .find(|(_, ids)| ids.iter().any(|(id, _)| *id == current))
+        .or(groups.first())
+        .map(|(label, _)| *label)
+        .unwrap_or("");
+    let open = app
+        .menu_meta
+        .filter(|label| groups.iter().any(|(l, _)| l == label))
+        .unwrap_or(own);
+    let mut tabs = ui::line().spacing(3);
+    for (label, _) in &groups {
+        tabs = tabs.add(
+            button(text(*label).size(ui::SMALL))
+                .padding(ui::pill_tight(7.0))
+                .style(theme::chip(*label == open))
+                .on_press(Message::MenuMeta(label)),
+        );
+    }
+    let mut col = ui::col().spacing(1);
+    col = col.add(menu_label("VARIATIONS"));
+    col = col.add(container(tabs.wrap()).padding(iced::Padding {
+        top: 0.0,
+        right: ui::PAD,
+        bottom: ui::GAP,
+        left: ui::PAD,
+    }));
+    for (_, ids) in groups.into_iter().filter(|(label, _)| *label == open) {
+        for (id, name) in ids {
+            let price = match app.prices.get(id) {
+                Some(v) => fmt::short(v),
+                None => String::new(),
+            };
+            col = col.add(
+                button(
+                    row![
+                        container(text(name).size(ui::BODY).wrapping(text::Wrapping::None),)
+                            .clip(true)
+                            .width(Length::Fill),
+                        text(price)
+                            .size(ui::SMALL)
+                            .color(theme::MUTED)
+                            .wrapping(text::Wrapping::None),
+                    ]
+                    .spacing(ui::GAP_ROW)
+                    .align_y(iced::Alignment::Center),
+                )
+                .padding(ui::pill(ui::PAD))
+                .width(Length::Fill)
+                .style(theme::menu_item(id == current))
+                .on_press(Message::MenuVariant(id)),
+            );
+        }
+    }
+    col.boxed()
+}
+
+pub(super) fn meta_groups<'a>(
     game: &'static rufa_data::Game,
     variants: &'a [rufa_data::TypeRef],
 ) -> Vec<(&'static str, Vec<(i32, &'a str)>)> {

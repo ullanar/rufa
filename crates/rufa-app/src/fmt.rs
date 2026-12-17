@@ -25,6 +25,20 @@ pub fn num(value: f64, decimals: usize) -> String {
     out
 }
 
+/// A number with at most `decimals` places and no zeros trailing them.
+pub fn trim(value: f64, decimals: usize) -> String {
+    let shown = num(value, decimals);
+    if !shown.contains('.') {
+        return shown;
+    }
+    let shown = shown.trim_end_matches('0').trim_end_matches('.');
+    if shown == "-0" {
+        "0".to_string()
+    } else {
+        shown.to_string()
+    }
+}
+
 pub fn short(value: f64) -> String {
     let abs = value.abs();
     if abs >= 1e9 {
