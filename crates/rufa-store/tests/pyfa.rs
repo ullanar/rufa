@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rufa_data::{Bundle, InfoSde};
+use rufa_data::Bundle;
 use rufa_sim::attrs::AttrIds;
 use rufa_sim::{Slot, State};
 
@@ -10,11 +10,11 @@ fn reads_a_pyfa_database() {
         return;
     };
     let bundle = Bundle::open(Path::new(&dir)).unwrap();
-    let sde = bundle.sde().unwrap();
-    let ids = AttrIds::resolve(&sde).unwrap();
-    let info = InfoSde::new(&sde);
+    let sde = &bundle.sde;
+    let ids = AttrIds::resolve(sde).unwrap();
+    let info = sde;
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pyfa-saveddata.db");
-    let report = rufa_store::pyfa::read(&fixture, &info, &ids).unwrap();
+    let report = rufa_store::pyfa::read(&fixture, info, &ids).unwrap();
     assert_eq!(report.skipped, 1, "the fit with an unknown hull is skipped");
     assert_eq!(report.fits.len(), 2);
 

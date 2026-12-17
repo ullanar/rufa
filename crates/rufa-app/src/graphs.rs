@@ -255,11 +255,11 @@ impl GraphState {
 }
 
 impl App {
-    pub fn graph_ctx(&self) -> Option<(Ctx<'_, rufa_data::InfoSde<'static>>, &rufa_data::Game)> {
+    pub fn graph_ctx(&self) -> Option<(Ctx<'_, rufa_data::Sde>, &rufa_data::Game)> {
         let game = self.game.as_ref().ok()?;
         let ids = self.ids.as_ref()?;
         let fx = self.fx.as_ref()?;
-        let info = self.info.as_ref()?;
+        let info = self.info?;
         Some((
             Ctx {
                 info,

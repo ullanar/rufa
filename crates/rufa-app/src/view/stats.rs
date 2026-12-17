@@ -895,14 +895,14 @@ fn item_attributes<'a>(app: &'a App, doc: &'a crate::Doc, i: usize) -> El<'a> {
         && rufa_sim::place::Rack::of_slot(item.slot).is_some()
     {
         let info = game.info();
-        let groups = rufa_sim::place::charge_groups(&info, &ids, item.type_id);
+        let groups = rufa_sim::place::charge_groups(info, &ids, item.type_id);
         let mut charges = row![ui::label("CHARGES")]
             .spacing(3)
             .align_y(iced::Alignment::Center);
         let mut any = false;
         for group in groups {
             for charge in game.catalog.charges_in_group(group) {
-                if !rufa_sim::place::accepts_charge(&info, &ids, item.type_id, charge.id) {
+                if !rufa_sim::place::accepts_charge(info, &ids, item.type_id, charge.id) {
                     continue;
                 }
                 any = true;
@@ -1028,7 +1028,7 @@ fn mutation_controls<'a>(
         .iter()
         .copied()
         .find(|p| {
-            let ranges = edit::mutation_ranges(&game.sde, &info, *p, base);
+            let ranges = edit::mutation_ranges(&game.sde, info, *p, base);
             mutation.attributes.iter().all(|(a, v)| {
                 ranges
                     .iter()
@@ -1036,7 +1036,7 @@ fn mutation_controls<'a>(
             })
         })
         .unwrap_or(plasmids[0]);
-    for range in edit::mutation_ranges(&game.sde, &info, plasmid, base) {
+    for range in edit::mutation_ranges(&game.sde, info, plasmid, base) {
         let label = game
             .catalog
             .attr_label(range.attribute_id)
@@ -1100,7 +1100,7 @@ fn toggle_controls<'a>(game: &'static rufa_data::Game, doc: &'a crate::Doc, i: u
     let item = &doc.doc.fit.items[i];
     let info = game.info();
     let mut col = ui::col().spacing(3);
-    let side = edit::side_effects(&info, item.type_id);
+    let side = edit::side_effects(info, item.type_id);
     if !side.is_empty() {
         let mut line = row![ui::label("SIDE EFFECTS")]
             .spacing(3)
@@ -1125,8 +1125,8 @@ fn toggle_controls<'a>(game: &'static rufa_data::Game, doc: &'a crate::Doc, i: u
         let mut line = row![ui::label("ABILITIES")]
             .spacing(3)
             .align_y(iced::Alignment::Center);
-        for (effect, name, _) in edit::fighter_abilities(&info, item.type_id) {
-            let on = edit::ability_on(&info, &doc.doc.fit, i, effect);
+        for (effect, name, _) in edit::fighter_abilities(info, item.type_id) {
+            let on = edit::ability_on(info, &doc.doc.fit, i, effect);
             line = line.add(
                 button(text(name).size(ui::MICRO))
                     .padding(ui::pill_tight(5.0))

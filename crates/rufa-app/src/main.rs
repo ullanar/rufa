@@ -377,7 +377,7 @@ pub struct App {
     pub center: CenterTab,
     pub graph: GraphState,
     pub fx: Option<rufa_sim::graph::EffectIds>,
-    pub info: Option<rufa_data::InfoSde<'static>>,
+    pub info: Option<&'static rufa_data::Sde>,
     pub damages: Vec<rufa_store::DamagePattern>,
     pub targets: Vec<TargetProfile>,
     pub prices: PriceCache,
@@ -583,7 +583,7 @@ impl App {
             } else if arg == "--duplicates" {
                 self.left = LeftTab::Fits;
                 if let Some((game, _)) = self.ready() {
-                    self.duplicates = rufa_store::dedup::duplicates(&game.info(), &self.config_dir)
+                    self.duplicates = rufa_store::dedup::duplicates(game.info(), &self.config_dir)
                         .unwrap_or_default();
                 }
             } else if arg == "--skills" {
@@ -620,7 +620,7 @@ impl App {
             (Err(e), _) => format!("No game data: {e}"),
         };
         self.saved = match &self.game {
-            Ok(game) => rufa_store::saved_fits(&game.info(), &self.config_dir).unwrap_or_default(),
+            Ok(game) => rufa_store::saved_fits(game.info(), &self.config_dir).unwrap_or_default(),
             Err(_) => Vec::new(),
         };
     }
@@ -636,7 +636,7 @@ impl App {
                 .and_then(|text| self.parse_eft(game, &text))
                 .map(|fit| (fit, None))
         } else {
-            rufa_store::load_fit(&game.info(), &path)
+            rufa_store::load_fit(game.info(), &path)
                 .map(|fit| (fit, Some(path.clone())))
                 .map_err(|e| e.to_string())
         };
@@ -654,13 +654,13 @@ impl App {
             .map_err(|e| format!("names.dat mismatch: {e}"))?;
         let trimmed = text.trim();
         let mut fit = if looks_like_dna(trimmed) {
-            rufa_sim::format::dna::load_dna(&game.info(), trimmed)
+            rufa_sim::format::dna::load_dna(game.info(), trimmed)
                 .map_err(|e| format!("DNA: {e:?}"))?
         } else {
             rufa_sim::format::eft::load_eft(&info, text).map_err(|e| format!("{e:?}"))?
         };
         fit.character.skills = self.skills(game);
-        rufa_sim::format::post_load(&game.info(), &mut fit);
+        rufa_sim::format::post_load(game.info(), &mut fit);
         Ok(fit)
     }
 
@@ -711,7 +711,7 @@ impl App {
             let skills = self.skills(game);
             for doc in &mut self.docs {
                 doc.doc.fit.character.skills = skills.clone();
-                doc.doc.recalc(&game.info(), &ids);
+                doc.doc.recalc(game.info(), &ids);
             }
         }
     }
@@ -747,8 +747,8 @@ impl App {
             return;
         };
         rufa_sim::place::wake_the_head(&mut fit);
-        let left_out = edit::drop_unfit(&game.info(), &mut fit);
-        let doc = Document::new(&game.info(), &ids, fit);
+        let left_out = edit::drop_unfit(game.info(), &mut fit);
+        let doc = Document::new(game.info(), &ids, fit);
         self.status = if left_out.is_empty() {
             format!(
                 "Calculated in {:.2} ms",
@@ -930,7 +930,7 @@ impl App {
         let Some(doc) = self.docs.get_mut(self.active) else {
             return;
         };
-        match doc.doc.edit(&game.info(), &ids, f) {
+        match doc.doc.edit(game.info(), &ids, f) {
             Ok(()) => {
                 doc.dirty = true;
                 self.status = format!(
@@ -1005,7 +1005,7 @@ impl App {
                     {
                         self.active = i;
                     } else {
-                        match rufa_store::load_fit(&game.info(), &path) {
+                        match rufa_store::load_fit(game.info(), &path) {
                             Ok(mut fit) => {
                                 fit.character.skills = self.skills(game);
                                 self.open_fit(fit, Some(path));
@@ -1041,7 +1041,7 @@ impl App {
                 if self.docs.is_empty() {
                     self.status = "Open a fit first: pick a hull on the Ships tab".to_string();
                 } else if let Some((game, ids)) = self.ready() {
-                    if rufa_sim::place::placement(&game.info(), &ids, type_id)
+                    if rufa_sim::place::placement(game.info(), &ids, type_id)
                         == Some(rufa_sim::place::Placement::Drone)
                     {
                         self.add_drone(type_id);
@@ -1050,7 +1050,7 @@ impl App {
                     let targets = self.charge_targets(game, ids, type_id);
                     if targets.is_empty() {
                         self.edit_active(|fit, layout| {
-                            edit::add_checked(fit, &game.info(), &ids, layout, type_id).map(|_| ())
+                            edit::add_checked(fit, game.info(), &ids, layout, type_id).map(|_| ())
                         });
                     } else {
                         self.edit_active(|fit, _| {
@@ -1141,14 +1141,14 @@ impl App {
                     if choice.id != 0 {
                         doc.doc.projections.push(Projected::Beacon(choice.id));
                     }
-                    doc.doc.recalc(&game.info(), &ids);
+                    doc.doc.recalc(game.info(), &ids);
                 }
             }
             Message::RemoveProjection(i) => {
                 if let Some((game, ids)) = self.ready()
                     && let Some(doc) = self.docs.get_mut(self.active)
                 {
-                    doc.doc.unproject(&game.info(), &ids, i);
+                    doc.doc.unproject(game.info(), &ids, i);
                 }
             }
             Message::SetMode(mode) => self.edit_active(|fit, _| {
@@ -1169,7 +1169,7 @@ impl App {
             Message::Mutate(i, mutaplasmid) => {
                 if let Some((game, _)) = self.ready() {
                     self.edit_active(|fit, _| {
-                        edit::mutate(fit, &game.sde, &game.info(), i, mutaplasmid)
+                        edit::mutate(fit, &game.sde, game.info(), i, mutaplasmid)
                     });
                 }
             }
@@ -1182,7 +1182,7 @@ impl App {
             }
             Message::ToggleAbility(i, effect) => {
                 if let Some((game, _)) = self.ready() {
-                    self.edit_active(|fit, _| edit::toggle_ability(fit, &game.info(), i, effect));
+                    self.edit_active(|fit, _| edit::toggle_ability(fit, game.info(), i, effect));
                 }
             }
             Message::ImportPyfa => {
@@ -1209,17 +1209,17 @@ impl App {
                     async move {
                         let info = game.info();
                         let report =
-                            rufa_store::pyfa::read(&db, &info, &ids).map_err(|e| e.to_string())?;
+                            rufa_store::pyfa::read(&db, info, &ids).map_err(|e| e.to_string())?;
                         // A fit already here is one whose Pyfa id was written
                         // down, or whose name and items match something saved.
                         let mut known = rufa_store::dedup::imported_ids(&config, &db);
                         let mut here =
-                            rufa_store::dedup::saved_identities(&info, &config).unwrap_or_default();
+                            rufa_store::dedup::saved_identities(info, &config).unwrap_or_default();
                         let mut saved = 0;
                         let mut already = 0;
                         let mut unmatched = 0;
                         for imported in &report.fits {
-                            let identity = rufa_store::dedup::identity(&info, &imported.fit).ok();
+                            let identity = rufa_store::dedup::identity(info, &imported.fit).ok();
                             let seen = known.contains(&imported.pyfa_id)
                                 || identity.as_ref().is_some_and(|id| here.contains(id));
                             if seen {
@@ -1228,7 +1228,7 @@ impl App {
                             }
                             let hull = game.type_name(imported.fit.ship.type_id).to_string();
                             let Ok(path) =
-                                rufa_store::save_fit(&info, &config, &imported.fit, None, &hull)
+                                rufa_store::save_fit(info, &config, &imported.fit, None, &hull)
                             else {
                                 continue;
                             };
@@ -1258,7 +1258,7 @@ impl App {
                             "Imported {saved} fits from Pyfa, {already} already here, {skipped} skipped, {unmatched} items not matched to a type"
                         );
                         if let Some((game, _)) = self.ready() {
-                            self.saved = rufa_store::saved_fits(&game.info(), &self.config_dir)
+                            self.saved = rufa_store::saved_fits(game.info(), &self.config_dir)
                                 .unwrap_or_default();
                         }
                     }
@@ -1267,13 +1267,13 @@ impl App {
             }
             Message::DuplicateSaved(path) => {
                 if let Some((game, _)) = self.ready() {
-                    match rufa_store::load_fit(&game.info(), &path) {
+                    match rufa_store::load_fit(game.info(), &path) {
                         Ok(mut fit) => {
                             let hull = game.type_name(fit.ship.type_id).to_string();
                             let name = fit.name.clone().unwrap_or_else(|| hull.clone());
                             fit.name = Some(format!("{name} copy"));
                             match rufa_store::save_fit(
-                                &game.info(),
+                                game.info(),
                                 &self.config_dir,
                                 &fit,
                                 None,
@@ -1282,7 +1282,7 @@ impl App {
                                 Ok(path) => {
                                     self.status = format!("Copied to {}", path.display());
                                     self.saved =
-                                        rufa_store::saved_fits(&game.info(), &self.config_dir)
+                                        rufa_store::saved_fits(game.info(), &self.config_dir)
                                             .unwrap_or_default();
                                 }
                                 Err(e) => self.status = format!("Copy failed: {e}"),
@@ -1308,7 +1308,7 @@ impl App {
                 self.status = "Looking for duplicate fits".to_string();
                 return Task::perform(
                     async move {
-                        rufa_store::dedup::duplicates(&game.info(), &config).unwrap_or_default()
+                        rufa_store::dedup::duplicates(game.info(), &config).unwrap_or_default()
                     },
                     Message::DuplicatesFound,
                 );
@@ -1336,7 +1336,7 @@ impl App {
                                     doc.dirty = true;
                                 }
                             }
-                            self.saved = rufa_store::saved_fits(&game.info(), &self.config_dir)
+                            self.saved = rufa_store::saved_fits(game.info(), &self.config_dir)
                                 .unwrap_or_default();
                         }
                         Err(e) => self.status = format!("Cannot delete: {e}"),
@@ -1354,7 +1354,7 @@ impl App {
                                     doc.dirty = true;
                                 }
                             }
-                            self.saved = rufa_store::saved_fits(&game.info(), &self.config_dir)
+                            self.saved = rufa_store::saved_fits(game.info(), &self.config_dir)
                                 .unwrap_or_default();
                         }
                         Err(e) => self.status = format!("Cannot delete: {e}"),
@@ -1563,7 +1563,7 @@ impl App {
                         let charge = item.charge.as_ref().map(|c| c.type_id);
                         while edit::free_index(fit, rack, layout.count(rack)).is_some() {
                             let index =
-                                edit::add_checked(fit, &game.info(), &ids, layout, item.type_id)?;
+                                edit::add_checked(fit, game.info(), &ids, layout, item.type_id)?;
                             fit.items[index].state = item.state;
                             edit::set_charge(fit, index, charge)?;
                         }
@@ -1577,7 +1577,7 @@ impl App {
                 if let Some((game, _)) = self.ready() {
                     self.edit_active(|fit, _| {
                         for i in targets {
-                            edit::mutate(fit, &game.sde, &game.info(), i, plasmid)?;
+                            edit::mutate(fit, &game.sde, game.info(), i, plasmid)?;
                         }
                         Ok(())
                     });
@@ -1684,7 +1684,7 @@ impl App {
             Message::Undo => {
                 if let Some((game, ids)) = self.ready()
                     && let Some(doc) = self.docs.get_mut(self.active)
-                    && doc.doc.undo(&game.info(), &ids)
+                    && doc.doc.undo(game.info(), &ids)
                 {
                     doc.dirty = true;
                 }
@@ -1692,7 +1692,7 @@ impl App {
             Message::Redo => {
                 if let Some((game, ids)) = self.ready()
                     && let Some(doc) = self.docs.get_mut(self.active)
-                    && doc.doc.redo(&game.info(), &ids)
+                    && doc.doc.redo(game.info(), &ids)
                 {
                     doc.dirty = true;
                 }
@@ -1703,7 +1703,7 @@ impl App {
                 {
                     let hull = game.type_name(doc.doc.fit.ship.type_id).to_string();
                     match rufa_store::save_fit(
-                        &game.info(),
+                        game.info(),
                         &self.config_dir,
                         &doc.doc.fit,
                         doc.path.as_deref(),
@@ -1713,7 +1713,7 @@ impl App {
                             self.status = format!("Saved {}", path.display());
                             doc.path = Some(path);
                             doc.dirty = false;
-                            self.saved = rufa_store::saved_fits(&game.info(), &self.config_dir)
+                            self.saved = rufa_store::saved_fits(game.info(), &self.config_dir)
                                 .unwrap_or_default();
                         }
                         Err(e) => self.status = format!("Save failed: {e}"),
@@ -1724,7 +1724,7 @@ impl App {
                 if let Some((game, _)) = self.ready()
                     && let Some(doc) = self.docs.get(self.active)
                 {
-                    match rufa_sim::format::eft::save_eft(&game.info(), &doc.doc.fit) {
+                    match rufa_sim::format::eft::save_eft(game.info(), &doc.doc.fit) {
                         Ok(text) => {
                             self.status = "EFT copied to clipboard".to_string();
                             return clipboard::write(text).discard();
@@ -2016,7 +2016,7 @@ impl App {
                 {
                     self.edit_active(|fit, layout| {
                         for implant in set.implants {
-                            edit::add(fit, &game.info(), &ids, layout, implant)?;
+                            edit::add(fit, game.info(), &ids, layout, implant)?;
                         }
                         Ok(())
                     });
@@ -2083,7 +2083,7 @@ impl App {
                             self.open_args();
                         } else if let Some((game, ids)) = self.ready() {
                             for doc in &mut self.docs {
-                                doc.doc.recalc(&game.info(), &ids);
+                                doc.doc.recalc(game.info(), &ids);
                             }
                         }
                     }
@@ -2100,7 +2100,7 @@ impl App {
         let doc = self.docs.get(self.active)?;
         Some((
             drones::stack(&doc.doc.fit, type_id),
-            drones::room(&game.info(), &ids, &doc.doc.calc, type_id),
+            drones::room(game.info(), &ids, &doc.doc.calc, type_id),
         ))
     }
 
@@ -2155,7 +2155,7 @@ impl App {
     fn takes_charge(&self, ids: AttrIds, charge: i32) -> impl Fn(&usize) -> bool + '_ {
         let info = self.game.as_ref().ok().map(|game| game.info());
         move |i: &usize| {
-            let (Some(info), Some(doc)) = (&info, self.docs.get(self.active)) else {
+            let (Some(info), Some(doc)) = (info, self.docs.get(self.active)) else {
                 return false;
             };
             let Some(item) = doc.doc.fit.items.get(*i) else {
@@ -2216,7 +2216,7 @@ impl App {
         if let Some((game, ids)) = self.ready()
             && let Some(doc) = self.docs.get_mut(self.active)
         {
-            doc.doc.project(&game.info(), &ids, source);
+            doc.doc.project(game.info(), &ids, source);
             self.status = format!(
                 "Calculated in {:.2} ms",
                 doc.doc.last_calc.as_secs_f64() * 1000.0
@@ -3244,12 +3244,12 @@ Warp Scrambler II
         let game: &'static Game = app.game.as_ref().unwrap();
         let ids = app.ids.unwrap();
         let ac = type_id(&app, "200mm AutoCannon II");
-        let groups = rufa_sim::place::charge_groups(&game.info(), &ids, ac);
+        let groups = rufa_sim::place::charge_groups(game.info(), &ids, ac);
         assert!(!groups.is_empty());
         let names: Vec<&str> = groups
             .iter()
             .flat_map(|g| game.catalog.charges_in_group(*g))
-            .filter(|c| rufa_sim::place::accepts_charge(&game.info(), &ids, ac, c.id))
+            .filter(|c| rufa_sim::place::accepts_charge(game.info(), &ids, ac, c.id))
             .map(|c| c.name.as_str())
             .collect();
         assert!(names.contains(&"EMP S"), "{names:?}");
@@ -3270,7 +3270,7 @@ Warp Scrambler II
             .iter()
             .find(|p| game.type_name(**p).starts_with("Decayed"))
             .unwrap_or(&plasmids[0]);
-        let ranges = edit::mutation_ranges(&game.sde, &game.info(), decayed, web);
+        let ranges = edit::mutation_ranges(&game.sde, game.info(), decayed, web);
         assert!(!ranges.is_empty());
         let _ = app.update(Message::Mutate(0, decayed));
         let item = &app.docs[0].doc.fit.items[0];
@@ -3303,7 +3303,7 @@ Warp Scrambler II
 
         let booster = type_id(&app, "Standard Blue Pill Booster");
         let _ = app.update(Message::AddItem(booster));
-        let effects = edit::side_effects(&game.info(), booster);
+        let effects = edit::side_effects(game.info(), booster);
         assert!(!effects.is_empty(), "blue pill has side effects");
         let before = app.docs[0].doc.stats.resources.cpu_total;
         let i = app.docs[0].doc.fit.items.len() - 1;
@@ -3320,7 +3320,7 @@ Warp Scrambler II
         let einherji = type_id(&app, "Einherji II");
         let _ = app.update(Message::NewFit(thanatos));
         let _ = app.update(Message::AddItem(einherji));
-        let abilities = edit::fighter_abilities(&game.info(), einherji);
+        let abilities = edit::fighter_abilities(game.info(), einherji);
         assert!(abilities.len() >= 2, "{abilities:?}");
         let dps_default = app.docs[app.active].doc.stats.offense.fighter_dps;
         assert!(dps_default > 0.0);
@@ -3666,12 +3666,11 @@ Warp Scrambler II
         assert!(app.status.starts_with("Importing"), "{}", app.status);
         let game: &'static Game = app.game.as_ref().unwrap();
         let ids = app.ids.unwrap();
-        let report = rufa_store::pyfa::read(&fixture, &game.info(), &ids).unwrap();
+        let report = rufa_store::pyfa::read(&fixture, game.info(), &ids).unwrap();
         let mut saved = 0;
         for imported in &report.fits {
             let hull = game.type_name(imported.fit.ship.type_id).to_string();
-            rufa_store::save_fit(&game.info(), &app.config_dir, &imported.fit, None, &hull)
-                .unwrap();
+            rufa_store::save_fit(game.info(), &app.config_dir, &imported.fit, None, &hull).unwrap();
             saved += 1;
         }
         let _ = app.update(Message::PyfaImported(Ok((saved, 0, report.skipped, 1))));
@@ -3689,20 +3688,20 @@ Warp Scrambler II
             .join("../rufa-store/tests/fixtures/pyfa-saveddata.db");
         let game: &'static Game = app.game.as_ref().unwrap();
         let ids = app.ids.unwrap();
-        let report = rufa_store::pyfa::read(&fixture, &game.info(), &ids).unwrap();
+        let report = rufa_store::pyfa::read(&fixture, game.info(), &ids).unwrap();
         let first = &report.fits[0].fit;
         let hull = game.type_name(first.ship.type_id).to_string();
-        let kept = rufa_store::save_fit(&game.info(), &app.config_dir, first, None, &hull).unwrap();
+        let kept = rufa_store::save_fit(game.info(), &app.config_dir, first, None, &hull).unwrap();
         // What a second import used to leave: the same fit under a suffix.
         let stem = kept.file_stem().unwrap().to_string_lossy().into_owned();
         let copy = kept.with_file_name(format!("{stem}-2.esf"));
         std::fs::copy(&kept, &copy).unwrap();
-        app.saved = rufa_store::saved_fits(&game.info(), &app.config_dir).unwrap();
+        app.saved = rufa_store::saved_fits(game.info(), &app.config_dir).unwrap();
         assert_eq!(app.saved.len(), 2);
 
         // The search runs off the UI thread, so the test hands in its result.
         let found =
-            |app: &App| rufa_store::dedup::duplicates(&game.info(), &app.config_dir).unwrap();
+            |app: &App| rufa_store::dedup::duplicates(game.info(), &app.config_dir).unwrap();
         let _ = app.update(Message::FindDuplicates);
         assert!(app.duplicates_pending, "the press starts the search");
         let _ = app.update(Message::DuplicatesFound(found(&app)));

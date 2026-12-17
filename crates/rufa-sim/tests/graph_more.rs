@@ -1,4 +1,4 @@
-use rufa_data::{Game, InfoNameSde, InfoSde};
+use rufa_data::{Game, InfoNameSde, Sde};
 use rufa_sim::attrs::AttrIds;
 use rufa_sim::graph::plot::{Source, plot, point};
 use rufa_sim::graph::target::{Profile, Target};
@@ -39,7 +39,7 @@ Stasis Webifier II
 
 struct World {
     game: &'static Game,
-    info: InfoSde<'static>,
+    info: &'static Sde,
     ids: AttrIds,
     fx: EffectIds,
 }
@@ -57,9 +57,9 @@ fn world() -> Option<World> {
 }
 
 impl World {
-    fn ctx(&self) -> Ctx<'_, InfoSde<'static>> {
+    fn ctx(&self) -> Ctx<'_, Sde> {
         Ctx {
-            info: &self.info,
+            info: self.info,
             ids: &self.ids,
             fx: &self.fx,
             catalog: &self.game.catalog,
@@ -70,7 +70,7 @@ impl World {
         let names = InfoNameSde::new(&self.game.sde, None).unwrap();
         let fit = rufa_sim::format::eft::load_eft(&names, eft).unwrap();
         let fit = rufa_sim::fit_with_skill_level(&self.game.sde, fit, 5);
-        let calc = rufa_sim::calculate(&self.info, &fit);
+        let calc = rufa_sim::calculate(self.info, &fit);
         (fit, calc)
     }
 }
@@ -198,7 +198,7 @@ fn remote_reps_declare_the_panel_rate_and_fall_off_with_range() {
     }];
     let req = Request::new(Kind::Reps);
     let (close_in, _) = point(&ctx, &req, &src[0], None, 1.0).unwrap();
-    let panel = rufa_sim::repair::outgoing(&w.info, &w.ids, &fit, &calc);
+    let panel = rufa_sim::repair::outgoing(w.info, &w.ids, &fit, &calc);
     assert!(
         close(close_in, panel.hp(), 1e-6),
         "reps at 1 km {close_in} vs panel {}",

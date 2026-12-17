@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use rufa_data::{Bundle, InfoNameSde, InfoSde};
+use rufa_data::{Bundle, InfoNameSde};
 
 const FITS: &[(&str, &str)] = &[
     (
@@ -94,9 +94,9 @@ Shadow x6
 fn main() {
     let dir = rufa_data::data_dir();
     let bundle = Bundle::open(&dir).expect("sde.dat in RUFA_DATA_DIR");
-    let sde = bundle.sde().expect("valid sde");
-    let names = InfoNameSde::new(&sde, None).unwrap();
-    let info = InfoSde::new(&sde);
+    let sde = &bundle.sde;
+    let names = InfoNameSde::new(sde, None).unwrap();
+    let info = sde;
     let rounds: u32 = std::env::args()
         .nth(1)
         .and_then(|s| s.parse().ok())
@@ -110,11 +110,11 @@ fn main() {
                 continue;
             }
         };
-        let fit = rufa_sim::fit_with_skill_level(&sde, fit, 5);
+        let fit = rufa_sim::fit_with_skill_level(sde, fit, 5);
         let start = Instant::now();
         let mut calc = None;
         for _ in 0..rounds {
-            calc = Some(rufa_sim::calculate(&info, &fit));
+            calc = Some(rufa_sim::calculate(info, &fit));
         }
         let per_call = start.elapsed().as_secs_f64() * 1e6 / rounds as f64;
         let violations = calc

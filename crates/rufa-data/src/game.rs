@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::catalog::Catalog;
-use crate::{Bundle, InfoSde, Names, Sde, eve};
+use crate::{Bundle, Names, Sde};
 
 #[derive(Debug)]
 pub enum LoadError {
@@ -19,23 +19,15 @@ impl std::fmt::Display for LoadError {
 }
 
 pub struct Game {
-    pub sde: Sde<'static>,
-    pub names: Option<Names<'static>>,
+    pub sde: Sde,
+    pub names: Option<Names>,
     pub catalog: Catalog,
 }
 
 impl Game {
     pub fn load(dir: &Path) -> Result<&'static Game, LoadError> {
-        let bundle = Bundle::open(dir).map_err(LoadError::Io)?;
-        let (sde_bytes, names_bytes) = bundle.leak();
-        let sde = Sde::new(sde_bytes).map_err(LoadError::Sde)?;
-        let names = match names_bytes {
-            Some(bytes) => Some(Names::new(bytes).map_err(LoadError::Sde)?),
-            None => None,
-        };
-        let raw =
-            eve::root_as_sde(sde_bytes).map_err(|e| LoadError::Sde(crate::Error::InvalidSde(e)))?;
-        let catalog = Catalog::build(&raw);
+        let Bundle { sde, names } = Bundle::open(dir)?;
+        let catalog = Catalog::build(&sde.root());
         Ok(Box::leak(Box::new(Game {
             sde,
             names,
@@ -43,8 +35,8 @@ impl Game {
         })))
     }
 
-    pub fn info(&'static self) -> InfoSde<'static> {
-        InfoSde::new(&self.sde)
+    pub fn info(&'static self) -> &'static Sde {
+        &self.sde
     }
 
     pub fn build_number(&self) -> i32 {

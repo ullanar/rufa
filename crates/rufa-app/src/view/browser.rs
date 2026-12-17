@@ -571,7 +571,7 @@ fn market(app: &App) -> El<'_> {
             return true;
         };
         let Some(ids) = app.ids else { return true };
-        rufa_sim::place::placement(&game.info(), &ids, type_id)
+        rufa_sim::place::placement(game.info(), &ids, type_id)
             == Some(rufa_sim::place::Placement::Module(rack))
     };
     let mut list = ui::col().spacing(1);

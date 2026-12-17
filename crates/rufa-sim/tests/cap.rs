@@ -1,4 +1,4 @@
-use rufa_data::{Bundle, InfoNameSde, InfoSde};
+use rufa_data::{Bundle, InfoNameSde};
 use rufa_sim::attrs::AttrIds;
 
 const EFT: &str = "[Rifter, cap]
@@ -21,13 +21,13 @@ fn simulation_agrees_with_the_engine_estimate() {
         return;
     };
     let bundle = Bundle::open(std::path::Path::new(&dir)).unwrap();
-    let sde = bundle.sde().unwrap();
-    let ids = AttrIds::resolve(&sde).unwrap();
-    let names = InfoNameSde::new(&sde, None).unwrap();
-    let info = InfoSde::new(&sde);
+    let sde = &bundle.sde;
+    let ids = AttrIds::resolve(sde).unwrap();
+    let names = InfoNameSde::new(sde, None).unwrap();
+    let info = sde;
     let fit = rufa_sim::format::eft::load_eft(&names, EFT).unwrap();
-    let fit = rufa_sim::fit_with_skill_level(&sde, fit, 5);
-    let calc = rufa_sim::calculate(&info, &fit);
+    let fit = rufa_sim::fit_with_skill_level(sde, fit, 5);
+    let calc = rufa_sim::calculate(info, &fit);
 
     let engine = calc.ship.attributes[&ids.capacitor_depletes_in].value;
     assert!(engine > 0.0, "engine says stable: {engine}");
@@ -73,13 +73,13 @@ Warp Scrambler II
 fn run(eft: &str) -> (Vec<rufa_sim::cap::Drain>, rufa_sim::cap::CapResult) {
     let dir = std::env::var_os("RUFA_DATA_DIR").unwrap();
     let bundle = Bundle::open(std::path::Path::new(&dir)).unwrap();
-    let sde = bundle.sde().unwrap();
-    let ids = AttrIds::resolve(&sde).unwrap();
-    let names = InfoNameSde::new(&sde, None).unwrap();
-    let info = InfoSde::new(&sde);
+    let sde = &bundle.sde;
+    let ids = AttrIds::resolve(sde).unwrap();
+    let names = InfoNameSde::new(sde, None).unwrap();
+    let info = sde;
     let fit = rufa_sim::format::eft::load_eft(&names, eft).unwrap();
-    let fit = rufa_sim::fit_with_skill_level(&sde, fit, 5);
-    let calc = rufa_sim::calculate(&info, &fit);
+    let fit = rufa_sim::fit_with_skill_level(sde, fit, 5);
+    let calc = rufa_sim::calculate(info, &fit);
     let drains = rufa_sim::cap::drains(&ids, &fit, &calc);
     let result = rufa_sim::cap::simulate_fit(&ids, &fit, &calc, 0.0, 3600.0);
     (drains, result)

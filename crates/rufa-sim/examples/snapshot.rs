@@ -1,7 +1,7 @@
 //! Prints every stat of a set of fits as `key = value` lines, for diffing
 //! one engine version against another.
 
-use rufa_data::{Bundle, InfoNameSde, InfoSde, Sde};
+use rufa_data::{Bundle, InfoNameSde, Sde};
 use rufa_sim::attrs::AttrIds;
 use rufa_sim::document::Document;
 use rufa_sim::projection::Projected;
@@ -373,19 +373,19 @@ fn load(sde: &Sde, names: &InfoNameSde, eft: &str) -> Fit {
 fn main() {
     let dir = rufa_data::data_dir();
     let bundle = Bundle::open(&dir).expect("sde.dat in RUFA_DATA_DIR");
-    let sde = bundle.sde().expect("valid sde");
-    let names = InfoNameSde::new(&sde, None).unwrap();
-    let info = InfoSde::new(&sde);
-    let ids = AttrIds::resolve(&sde).expect("attrs");
+    let sde = &bundle.sde;
+    let names = InfoNameSde::new(sde, None).unwrap();
+    let info = sde;
+    let ids = AttrIds::resolve(sde).expect("attrs");
 
     println!("sde.build = {}", sde.build_number());
 
     for (name, eft) in FITS {
-        let mut fit = load(&sde, &names, eft);
+        let mut fit = load(sde, &names, eft);
         if *name == "nyx" {
             tube_the_fighters(&mut fit);
         }
-        let doc = Document::new(&info, &ids, fit.clone());
+        let doc = Document::new(info, &ids, fit.clone());
         dump(name, &doc.stats);
         n(&format!("{name}.cap.low"), doc.cap.low);
         println!(
@@ -406,11 +406,11 @@ fn main() {
 
     // The breaking change lands here: a projected stack is now one effect
     // carrying a quantity, instead of one effect per item.
-    let target = load(&sde, &names, FITS[0].1);
-    let mut doc = Document::new(&info, &ids, target);
+    let target = load(sde, &names, FITS[0].1);
+    let mut doc = Document::new(info, &ids, target);
     let webber = sde.type_name_to_id("Stasis Webifier II").expect("webifier");
     doc.project(
-        &info,
+        info,
         &ids,
         Projected::Module {
             type_id: webber,
@@ -420,10 +420,10 @@ fn main() {
     );
     dump("projected-webs", &doc.stats);
 
-    let logi = load(&sde, &names, FITS[3].1);
-    let mut doc = Document::new(&info, &ids, load(&sde, &names, FITS[0].1));
+    let logi = load(sde, &names, FITS[3].1);
+    let mut doc = Document::new(info, &ids, load(sde, &names, FITS[0].1));
     doc.project(
-        &info,
+        info,
         &ids,
         Projected::Fit {
             name: "guardian".to_string(),

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 pub use catalog::{AttrLabel, Catalog, HullGroup, MarketNode, TypeRef};
 pub use game::{Game, LoadError};
 
-pub use esf_data::{Error, Info, InfoEsf, InfoName, InfoNameSde, InfoSde, Names, Sde, eve};
+pub use esf_data::{Error, Info, InfoEsf, InfoName, InfoNameSde, Names, Sde, eve};
 
 pub const SDE_FILE: &str = "sde.dat";
 pub const NAMES_FILE: &str = "names.dat";
@@ -57,31 +57,20 @@ pub fn data_dir() -> PathBuf {
 }
 
 pub struct Bundle {
-    sde: Box<[u8]>,
-    names: Option<Box<[u8]>>,
+    pub sde: Sde,
+    pub names: Option<Names>,
 }
 
 impl Bundle {
-    pub fn open(dir: &Path) -> std::io::Result<Bundle> {
-        let sde = std::fs::read(dir.join(SDE_FILE))?.into_boxed_slice();
+    pub fn open(dir: &Path) -> Result<Bundle, LoadError> {
+        let bytes = std::fs::read(dir.join(SDE_FILE)).map_err(LoadError::Io)?;
+        let sde = Sde::new(bytes).map_err(LoadError::Sde)?;
         let names = match std::fs::read(dir.join(NAMES_FILE)) {
-            Ok(bytes) => Some(bytes.into_boxed_slice()),
+            Ok(bytes) => Some(Names::new(bytes).map_err(LoadError::Sde)?),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
+            Err(e) => return Err(LoadError::Io(e)),
         };
         Ok(Bundle { sde, names })
-    }
-
-    pub fn sde(&self) -> Result<Sde<'_>, Error> {
-        Sde::new(&self.sde)
-    }
-
-    pub fn names(&self) -> Option<Result<Names<'_>, Error>> {
-        self.names.as_deref().map(Names::new)
-    }
-
-    pub fn leak(self) -> (&'static [u8], Option<&'static [u8]>) {
-        (Box::leak(self.sde), self.names.map(|b| &*Box::leak(b)))
     }
 }
 

@@ -1,4 +1,4 @@
-use rufa_data::{Game, InfoNameSde, InfoSde};
+use rufa_data::{Game, InfoNameSde, Sde};
 use rufa_sim::attrs::AttrIds;
 use rufa_sim::graph::damage::{against, point, prepare, series};
 use rufa_sim::graph::target::{Profile, Target};
@@ -29,7 +29,7 @@ Stasis Webifier II
 
 struct World {
     game: &'static Game,
-    info: InfoSde<'static>,
+    info: &'static Sde,
     ids: AttrIds,
     fx: EffectIds,
 }
@@ -47,9 +47,9 @@ fn world() -> Option<World> {
 }
 
 impl World {
-    fn ctx(&self) -> Ctx<'_, InfoSde<'static>> {
+    fn ctx(&self) -> Ctx<'_, Sde> {
         Ctx {
-            info: &self.info,
+            info: self.info,
             ids: &self.ids,
             fx: &self.fx,
             catalog: &self.game.catalog,
@@ -60,7 +60,7 @@ impl World {
         let names = InfoNameSde::new(&self.game.sde, None).unwrap();
         let fit = rufa_sim::format::eft::load_eft(&names, eft).unwrap();
         let fit = rufa_sim::fit_with_skill_level(&self.game.sde, fit, 5);
-        let calc = rufa_sim::calculate(&self.info, &fit);
+        let calc = rufa_sim::calculate(self.info, &fit);
         (fit, calc)
     }
 }
